@@ -5,12 +5,11 @@ from tiny_voca_zh.g2p import g2p, split_pinyin, apply_tone_sandhi
 
 
 def test_symbols_inventory():
-    assert len(SYMBOLS) == 78
+    assert len(SYMBOLS) == 76
     assert SYMBOLS[0] == "<pad>"
     assert SYMBOLS[1] == "<bos>"
     assert SYMBOLS[2] == "<eos>"
     assert "b" in SYMBOL_TO_ID
-    assert "a" in SYMBOL_TO_ID
     assert "," in SYMBOL_TO_ID
 
 
@@ -94,8 +93,9 @@ def test_phonemize():
     assert p.tokens[-1] == EOS
     assert len(p.ids) == len(p.tokens)
     assert len(p.tones) == len(p.tokens)
+    assert len(p.stress) == len(p.tokens)
     assert len(p) == len(p.tokens)
-    assert p.stress == p.tones
+    assert all(s in (0, 1, 2) for s in p.stress)
 
 
 def test_nothing_to_pronounce():

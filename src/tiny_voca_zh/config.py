@@ -2,8 +2,8 @@ from dataclasses import asdict, dataclass
 import hashlib
 import json
 
-CHECKPOINT_FORMAT = 1
-ANNOTATION_VERSION = 1
+CHECKPOINT_FORMAT = 4
+ANNOTATION_VERSION = 3
 
 
 def _digest(value):
@@ -19,11 +19,11 @@ class Config:
     n_mels: int = 80
     f0_min: float = 50.0
     f0_max: float = 600.0
-    speakers: tuple[str, ...] = ("F1", "M1", "F2", "M2")
+    speakers: tuple[str, ...] = ("F2", "M2")
 
-    # Mandarin Chinese phoneme vocabulary
-    vocab_size: int = 78
-    num_tones: int = 6  # 0: None, 1: 阴平, 2: 阳平, 3: 上声, 4: 去声, 5: 轻声
+    # Phoneme tokens and stress
+    vocab_size: int = 76
+    num_stress: int = 3
 
     # Text encoder and frame-level transformers
     channels: int = 192
@@ -74,4 +74,7 @@ class Config:
         data = dict(data)
         if "speakers" in data:
             data["speakers"] = tuple(data["speakers"])
-        return cls(**data)
+        # Remove any legacy keys
+        valid_keys = cls.__dataclass_fields__.keys()
+        filtered = {k: v for k, v in data.items() if k in valid_keys}
+        return cls(**filtered)

@@ -37,11 +37,11 @@ def test_model_synthesize():
 
     p = phonemize("你好，测试模型。")
     tokens = torch.tensor([p.ids])
-    tones = torch.tensor([p.tones])
+    stress = torch.tensor([p.stress])
     lengths = torch.tensor([len(p)])
     speakers = torch.tensor([0])
 
-    wave, wave_len, info = model.synthesize(tokens, tones, lengths, speakers)
+    wave, wave_len, info = model.synthesize(tokens, stress, lengths, speakers)
     assert wave.ndim == 2
     assert wave.shape[0] == 1
     assert wave_len.item() > 0
@@ -56,12 +56,12 @@ def test_model_speed_and_pitch():
 
     p = phonemize("超快与超慢测试。")
     tokens = torch.tensor([p.ids])
-    tones = torch.tensor([p.tones])
+    stress = torch.tensor([p.stress])
     lengths = torch.tensor([len(p)])
     speakers = torch.tensor([0])
 
-    wave_fast, len_fast, _ = model.synthesize(tokens, tones, lengths, speakers, speed=1.5)
-    wave_slow, len_slow, _ = model.synthesize(tokens, tones, lengths, speakers, speed=0.7)
+    wave_fast, len_fast, _ = model.synthesize(tokens, stress, lengths, speakers, speed=1.5)
+    wave_slow, len_slow, _ = model.synthesize(tokens, stress, lengths, speakers, speed=0.7)
 
     assert len_fast < len_slow
     assert torch.isfinite(wave_fast).all()

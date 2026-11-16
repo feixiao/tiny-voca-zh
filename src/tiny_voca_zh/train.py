@@ -46,7 +46,7 @@ class TrainingSystem(nn.Module):
 
     def objective(self, batch, teacher_probability, weights=WEIGHTS, random_phase=True):
         m, c = self.model, self.model.config
-        hidden, token_mask = m.encode(batch["tokens"], batch["tones"], batch["token_lengths"], batch["speakers"])
+        hidden, token_mask = m.encode(batch["tokens"], batch["stress"], batch["token_lengths"], batch["speakers"])
         output = m.duration(hidden, token_mask).float()
 
         present = batch["durations"] > 0

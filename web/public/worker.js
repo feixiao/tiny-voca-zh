@@ -19,6 +19,34 @@ const DIGITS = { "0": "零", "1": "一", "2": "二", "3": "三", "4": "四", "5"
 const UNITS = ["", "十", "百", "千"];
 const BIG_UNITS = ["", "万", "亿"];
 
+const MAPPING = {
+  // 23 Initials
+  "b": ["b"], "p": ["p"], "m": ["m"], "f": ["f"],
+  "d": ["d"], "t": ["t"], "n": ["n"], "l": ["l"],
+  "g": ["ɡ"], "k": ["k"], "h": ["h"],
+  "j": ["dʒ", "iː"], "q": ["tʃ", "iː"], "x": ["ʃ", "iː"],
+  "zh": ["dʒ"], "ch": ["tʃ"], "sh": ["ʃ"], "r": ["ɹ"],
+  "z": ["z"], "c": ["t", "s"], "s": ["s"],
+  "y": ["j"], "w": ["w"],
+
+  // 38 Finals
+  "a": ["ɑː"], "o": ["ɔː"], "e": ["ə"], "ê": ["ɛ"],
+  "i": ["iː"], "u": ["uː"], "v": ["iː"],
+  "ai": ["aɪ"], "ei": ["eɪ"], "ao": ["aʊ"], "ou": ["oʊ"],
+  "ia": ["j", "ɑː"], "ie": ["j", "ɛ"], "iao": ["j", "aʊ"], "iu": ["j", "oʊ"],
+  "ua": ["w", "ɑː"], "uo": ["w", "ɔː"], "uai": ["w", "aɪ"], "ui": ["w", "eɪ"],
+  "ve": ["j", "ɛ"], "io": ["j", "ɔː"],
+  "an": ["æ", "n"], "en": ["ə", "n"], "ang": ["ɑː", "ŋ"], "eng": ["ə", "ŋ"], "ong": ["ʊ", "ŋ"],
+  "ian": ["j", "ɛ", "n"], "in": ["ɪ", "n"], "iang": ["j", "ɑː", "ŋ"], "ing": ["ɪ", "ŋ"], "iong": ["j", "ʊ", "ŋ"],
+  "uan": ["w", "æ", "n"], "un": ["w", "ə", "n"], "uang": ["w", "ɑː", "ŋ"], "ueng": ["w", "ə", "ŋ"],
+  "van": ["j", "ɛ", "n"], "vn": ["j", "ɪ", "n"],
+  "er": ["ɚ"],
+
+  // Punctuation
+  ",": [","], ".": ["."], "?": ["?"], "!": ["!"], ";": [";"], ":": [":"],
+  '"': ['"'], "'": ["'"], "(": ["("], ")": [")"], "—": ["—"], "…": ["…"]
+};
+
 function numToChineseSection(s) {
   let val = parseInt(s, 10);
   if (val === 0) return "";
@@ -140,7 +168,6 @@ function phonemize(text) {
     let [ch, init, fin, tone] = parsed[i];
     let next = i + 1 < parsed.length ? parsed[i + 1] : null;
     let nextTone = next ? next[3] : 0;
-    // AA reduplication -> neutral
     if (next && ch === next[0]) parsed[i + 1][3] = 5;
     if ("的地得了吗呢吧啊呀哪么们子头".includes(ch)) parsed[i][3] = 5;
     if (ch === "不") {
@@ -151,39 +178,39 @@ function phonemize(text) {
       else if (nextTone >= 1 && nextTone <= 3) parsed[i][3] = 4;
     }
   }
-  // 3-3 sandhi
   for (let i = 0; i < parsed.length - 1; i++) {
     if (parsed[i][3] === 3 && parsed[i + 1][3] === 3) parsed[i][3] = 2;
   }
 
   let tokens = ["<bos>"];
   let ids = [symbolToId["<bos>"] || 1];
-  let tones = [0];
+  let stress = [0];
 
   for (let [ch, init, fin, tone] of parsed) {
+    let st = (tone === 1 || tone === 4) ? 1 : ((tone === 2 || tone === 3) ? 2 : 0);
     if (!init && !fin) {
       if (ch in symbolToId) {
         tokens.push(ch);
         ids.push(symbolToId[ch]);
-        tones.push(0);
+        stress.push(0);
       }
     } else {
-      if (init && init in symbolToId) {
-        tokens.push(init);
-        ids.push(symbolToId[init]);
-        tones.push(tone);
-      }
-      if (fin && fin in symbolToId) {
-        tokens.push(fin);
-        ids.push(symbolToId[fin]);
-        tones.push(tone);
+      let parts = [];
+      if (init && MAPPING[init]) parts.push(...MAPPING[init]);
+      if (fin && MAPPING[fin]) parts.push(...MAPPING[fin]);
+      for (let ipa of parts) {
+        if (ipa in symbolToId) {
+          tokens.push(ipa);
+          ids.push(symbolToId[ipa]);
+          stress.push(st);
+        }
       }
     }
   }
   tokens.push("<eos>");
   ids.push(symbolToId["<eos>"] || 2);
-  tones.push(0);
-  return { tokens, ids, tones };
+  stress.push(0);
+  return { tokens, ids, stress };
 }
 
 async function load() {
@@ -197,7 +224,7 @@ async function load() {
     status("正在加载汉语拼音词典…", 0.3);
     pinyinDict = await (await fetch("assets/pinyin_dict.json")).json();
 
-    status("正在加载 ONNX 语音合成模型…", 0.6);
+    status("正在加载已训练的语音合成模型…", 0.6);
     ort.env.wasm.wasmPaths = ORT;
     ort.env.wasm.numThreads = 2;
     const modelResponse = await fetch("assets/model.onnx");
@@ -219,7 +246,7 @@ async function synthesizeSentence(text, voiceIdx, speed, pitchShift, pitchRange)
 
   const N = p.ids.length;
   const tokensTensor = new ort.Tensor("int64", BigInt64Array.from(p.ids.map(BigInt)), [1, N]);
-  const tonesTensor = new ort.Tensor("int64", BigInt64Array.from(p.tones.map(BigInt)), [1, N]);
+  const stressTensor = new ort.Tensor("int64", BigInt64Array.from(p.stress.map(BigInt)), [1, N]);
   const voiceTensor = new ort.Tensor("int64", BigInt64Array.from([BigInt(voiceIdx)]), [1]);
   const speedTensor = new ort.Tensor("float32", Float32Array.from([speed]), [1]);
   const pitchShiftTensor = new ort.Tensor("float32", Float32Array.from([pitchShift]), [1]);
@@ -227,7 +254,7 @@ async function synthesizeSentence(text, voiceIdx, speed, pitchShift, pitchRange)
 
   const feeds = {
     tokens: tokensTensor,
-    tones: tonesTensor,
+    stress: stressTensor,
     voice: voiceTensor,
     speed: speedTensor,
     pitch_shift: pitchShiftTensor,
@@ -257,7 +284,8 @@ onmessage = async (e) => {
   } else if (msg.type === "speak") {
     const { id, text, voice, speed = 1.0, pitchShift = 0.0, pitchRange = 1.0 } = msg;
     const sents = splitSentences(text);
-    const voiceIdx = config.voices.indexOf(voice) >= 0 ? config.voices.indexOf(voice) : 0;
+    // Voice index: 0 for F2 (female), 1 for M2 (male)
+    const voiceIdx = (voice === "M2" || voice === "M1") ? 1 : 0;
 
     let fullAudio = [];
     let totalSamples = 0;

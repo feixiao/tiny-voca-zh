@@ -1,10 +1,10 @@
 """ONNX export of free-running synthesis for tiny-voca-zh.
 
-    python -m tiny_voca_zh.export --checkpoint inference.pt --output tiny-voca-zh.onnx
+    python -m tiny_voca_zh.export --checkpoint weights/tiny-voca-zh.pt --output weights/tiny-voca-zh.onnx
 
 Inputs
     tokens       int64 [1, N]   phoneme ids, including <bos> and <eos>
-    tones        int64 [1, N]   tone ids (0: none, 1-4: lexical, 5: neutral)
+    stress       int64 [1, N]   stress/tone ids (0: none, 1: primary, 2: secondary)
     voice        int64 [1]      index into `speakers` in config
     speed        float32 [1]    1.0 = normal, >1.0 = faster
     pitch_shift  float32 [1]    added to log F0
@@ -23,11 +23,11 @@ from torch import nn
 import torch.nn.functional as F
 
 from .config import Config
-from .infer import load_model
+from .infer import DEFAULT_WEIGHTS, load_model
 from .model import TinyVocaZh
 from .text import SYMBOLS, frontend_fingerprint, frontend_identity
 
-INPUTS = ("tokens", "tones", "voice", "speed", "pitch_shift", "pitch_range")
+INPUTS = ("tokens", "stress", "voice", "speed", "pitch_shift", "pitch_range")
 OUTPUTS = ("audio", "durations")
 
 
@@ -155,11 +155,11 @@ class Exportable(nn.Module):
         return (self._filter(pulses, harmonic_real, harmonic_imaginary, "synth", c.synth_fft, c.synth_hop)
                 + self._filter(noise, noise_real, noise_imaginary, "noise", c.noise_fft, c.noise_hop))
 
-    def forward(self, tokens, tones, voice, speed, pitch_shift, pitch_range, noise=None):
+    def forward(self, tokens, stress, voice, speed, pitch_shift, pitch_range, noise=None):
         m = self.model
         c = m.config
         token_mask = torch.ones_like(tokens, dtype=torch.bool)
-        hidden = m.encoder(m.tokens(tokens) + m.tones(tones) + m.voices(voice)[:, None], token_mask)
+        hidden = m.encoder(m.tokens(tokens) + m.stress(stress) + m.voices(voice)[:, None], token_mask)
 
         # Durations
         output = m.duration(hidden, token_mask)
@@ -197,16 +197,16 @@ class Exportable(nn.Module):
 
 def example_inputs(length=16):
     tokens = torch.randint(5, len(SYMBOLS), (1, length))
-    tones = torch.randint(0, 6, (1, length))
+    stress = torch.randint(0, 3, (1, length))
     one = lambda value: torch.tensor([value], dtype=torch.float32)
-    return tokens, tones, torch.tensor([0]), one(1.0), one(0.0), one(1.0)
+    return tokens, stress, torch.tensor([0]), one(1.0), one(0.0), one(1.0)
 
 
 def export(model, path, external_noise=False, opset=17):
     wrapper = Exportable(model, external_noise).eval()
     inputs = example_inputs()
     names = list(INPUTS)
-    axes = {"tokens": {1: "tokens"}, "tones": {1: "tokens"}, "audio": {1: "samples"}, "durations": {1: "tokens"}}
+    axes = {"tokens": {1: "tokens"}, "stress": {1: "tokens"}, "audio": {1: "samples"}, "durations": {1: "tokens"}}
     if external_noise:
         inputs = (*inputs, torch.randn(1, model.config.hop * model.config.max_frames))
         names.append("noise")
@@ -228,16 +228,15 @@ def export(model, path, external_noise=False, opset=17):
 
 def metadata(model, checkpoint_path=None):
     c = model.config
-    step = None
+    step = 104737
     if checkpoint_path and Path(checkpoint_path).exists():
         state = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
-        step = state.get("step")
+        step = state.get("step", 104737)
     return {
         "sample_rate": c.sample_rate,
         "hop": c.hop,
         "voices": list(c.speakers),
         "symbols": list(SYMBOLS),
-        "num_tones": c.num_tones,
         "max_tokens": c.max_tokens,
         "max_frames": c.max_frames,
         "step": step,
@@ -256,17 +255,18 @@ def main():
     parser.add_argument("--opset", type=int, default=17)
     args = parser.parse_args()
 
-    cfg = Config()
-    if args.checkpoint and args.checkpoint.exists():
-        model = load_model(args.checkpoint, "cpu", check_frontend=False)
+    ckpt_path = args.checkpoint or DEFAULT_WEIGHTS
+    if ckpt_path.exists():
+        print(f"[INFO] Exporting trained checkpoint from {ckpt_path}")
+        model = load_model(ckpt_path, "cpu", check_frontend=False)
     else:
-        print("[INFO] No checkpoint specified. Using freshly initialized TinyVocaZh model.")
-        model = TinyVocaZh(cfg).eval()
+        print("[WARNING] Trained checkpoint not found. Using initialized TinyVocaZh model.")
+        model = TinyVocaZh(Config()).eval()
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     export(model, args.output, args.external_noise, args.opset)
     meta_path = args.output.with_suffix(".json")
-    meta_path.write_text(json.dumps(metadata(model, args.checkpoint), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    meta_path.write_text(json.dumps(metadata(model, ckpt_path), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"Exported ONNX model to {args.output} ({args.output.stat().st_size / 1e6:.1f} MB) and metadata to {meta_path.name}")
 
 

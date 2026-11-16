@@ -1,9 +1,10 @@
 """tiny-voca-zh: Feed-forward transformer with a pitch-driven source-filter head.
 
-All weights start random. Tensor conventions: hidden [B, T, C], frame features
-[B, T], waveform [B, S]. Acoustic frame i is centred on sample `i * hop`.
+All weights start random or load from trained checkpoints.
+Tensor conventions: hidden [B, T, C], frame features [B, T], waveform [B, S].
+Acoustic frame i is centred on sample `i * hop`.
 
-    phoneme + tone + voice -> transformer encoder -> duration predictor
+    phoneme + stress + voice -> transformer encoder -> duration predictor
         -> repeat tokens by duration (supervised durations while training)
         -> frame transformer A -> pitch / voicing / energy
         -> frame transformer B -> filter parameters
@@ -17,7 +18,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from .config import Config
-from .text import FINAL_IDS, PHONE_IDS, SYMBOL_TO_ID, VOWELS
+from .text import PHONE_IDS, SYMBOL_TO_ID, VOWELS
 
 
 class UtteranceTooLong(ValueError):
@@ -77,7 +78,6 @@ class Block(nn.Module):
     def forward(self, x, mask, table):
         keep = mask[..., None]
         x = (x + self.dropout(self.attention(self.norm1(x), mask, table))) * keep
-        # Mask before convolution so padded positions cannot leak back in
         y = self.depthwise((self.norm2(x) * keep).transpose(1, 2)).transpose(1, 2)
         y = self.project(self.dropout(F.gelu(self.expand(y))))
         return (x + self.dropout(y)) * keep
@@ -240,15 +240,12 @@ class TinyVocaZh(nn.Module):
         super().__init__()
         self.config = c = config
         self.tokens = nn.Embedding(c.vocab_size, c.channels, padding_idx=0)
-        self.tones = nn.Embedding(c.num_tones, c.channels)
+        self.stress = nn.Embedding(c.num_stress, c.channels)
         self.voices = nn.Embedding(len(c.speakers), c.channels)
         self.encoder = Stack(c, c.encoder_layers)
 
         # Duration predictor: log(1 + frames) and pause logit
         self.duration = Predictor(c, 2)
-        # Initialize duration bias so an untrained model produces natural phoneme lengths (~4 frames)
-        self.duration.out.bias.data[0] = 1.6
-        self.duration.out.bias.data[1] = 0.0
         self.frame_voices = nn.Embedding(len(c.speakers), c.channels)
         self.frame_position = nn.Linear(3, c.channels)
         self.prosody_stack = Stack(c, c.prosody_layers)
@@ -267,13 +264,13 @@ class TinyVocaZh(nn.Module):
         vowels[[SYMBOL_TO_ID[v] for v in VOWELS]] = True
         self.register_buffer("vowel_tokens", vowels, persistent=False)
 
-    def encode(self, tokens, tones, lengths, speakers):
-        if tokens.ndim != 2 or tones.shape != tokens.shape or lengths.shape != (tokens.shape[0],) or speakers.shape != lengths.shape:
-            raise ValueError("expected tokens[B,N], tones[B,N], lengths[B], speakers[B]")
+    def encode(self, tokens, stress, lengths, speakers):
+        if tokens.ndim != 2 or stress.shape != tokens.shape or lengths.shape != (tokens.shape[0],) or speakers.shape != lengths.shape:
+            raise ValueError("expected tokens[B,N], stress[B,N], lengths[B], speakers[B]")
         if tokens.shape[1] > self.config.max_tokens or bool((lengths < 1).any()) or bool((lengths > tokens.shape[1]).any()):
             raise ValueError("invalid token length")
         mask = length_mask(lengths, tokens.shape[1])
-        x = (self.tokens(tokens) + self.tones(tones) + self.voices(speakers)[:, None]) * mask[..., None]
+        x = (self.tokens(tokens) + self.stress(stress) + self.voices(speakers)[:, None]) * mask[..., None]
         return self.encoder(x, mask), mask
 
     def expand(self, hidden, durations, token_mask, speakers):
@@ -344,7 +341,7 @@ class TinyVocaZh(nn.Module):
     def synthesize(
         self,
         tokens,
-        tones,
+        stress,
         lengths,
         speakers,
         speed=1.0,
@@ -357,7 +354,7 @@ class TinyVocaZh(nn.Module):
         """Free-running Mandarin TTS synthesis."""
         if not math.isfinite(speed) or not 0.25 <= speed <= 4 or not math.isfinite(pitch_shift) or not 0 <= pitch_range <= 3:
             raise ValueError("speed must be between 0.25 and 4, pitch_shift finite and pitch_range between 0 and 3")
-        hidden, mask = self.encode(tokens, tones, lengths, speakers)
+        hidden, mask = self.encode(tokens, stress, lengths, speakers)
         durations = self.predict_durations(hidden, mask, tokens, speed)
         frames, frame_mask, frame_lengths = self.expand(hidden, durations, mask, speakers)
         prosody_hidden, prosody = self.predict_prosody(frames, frame_mask)

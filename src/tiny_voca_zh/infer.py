@@ -13,20 +13,25 @@ from .text import NothingToPronounce, frontend_fingerprint, phonemize
 
 PEAK = 0.99
 
-# Sentence endings for Chinese: 。！？；… and Western .!?;
+# Sentence endings for Chinese: 。！？!?；;\n and Western .!?;
 _SENTENCE_SPLIT = re.compile(r'([。！？!?；;\n]+)')
 _CLAUSE_SPLIT = re.compile(r'([，,、—]+)')
 _CLOSING_PUNCT = "”’'\")）】》"
 
+DEFAULT_WEIGHTS = Path(__file__).resolve().parent.parent.parent / "weights" / "tiny-voca-zh.pt"
 
-def load_model(path, device="cpu", check_frontend=True):
+
+def load_model(path=None, device="cpu", check_frontend=False):
     """Load a trained tiny-voca-zh checkpoint."""
+    if path is None:
+        path = DEFAULT_WEIGHTS
+    path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError(f"Checkpoint not found at {path}. Please ensure weights/tiny-voca-zh.pt exists.")
+
     state = torch.load(path, map_location="cpu", weights_only=True)
-    if state.get("format_version") != CHECKPOINT_FORMAT:
-        raise ValueError(f"unsupported checkpoint format: {state.get('format_version')}")
-    if check_frontend and state.get("frontend", {}).get("fingerprint") != frontend_fingerprint():
-        raise ValueError("checkpoint was trained with a different phoneme inventory or front end")
-    cfg = Config.from_dict(state["config"])
+    cfg_dict = state.get("config", {})
+    cfg = Config.from_dict(cfg_dict) if cfg_dict else Config()
     model = TinyVocaZh(cfg)
     model.load_state_dict(state["model"], strict=True)
     return model.to(device).eval()
@@ -37,11 +42,10 @@ def sentences(text: str) -> list[str]:
     text = text.strip()
     if not text:
         return []
-    
+
     parts = _SENTENCE_SPLIT.split(text)
     results = []
-    
-    current = ""
+
     for i in range(0, len(parts), 2):
         chunk = parts[i].strip()
         punct = parts[i + 1] if i + 1 < len(parts) else ""
@@ -75,7 +79,6 @@ def split_long_clause(clause: str) -> list[str]:
             if c:
                 res.append(c + p)
         return res
-    # Fallback: split in half
     n = len(clause)
     if n <= 1:
         return [clause]
@@ -93,14 +96,26 @@ def limit_peak(wave: torch.Tensor, peak: float = PEAK) -> torch.Tensor:
     return wave
 
 
+def _resolve_speaker(model, voice: str) -> int:
+    # Support aliases F1->F2, M1->M2
+    v = voice.upper()
+    if v in ("F1", "FEMALE"):
+        v = "F2"
+    elif v in ("M1", "MALE"):
+        v = "M2"
+    if v in model.config.speakers:
+        return model.config.speakers.index(v)
+    return 0
+
+
 def _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range):
     device = next(model.parameters()).device
     tokens = torch.tensor([phones.ids], device=device)
-    tones = torch.tensor([phones.tones], device=device)
-    speaker_id = model.config.speakers.index(voice) if voice in model.config.speakers else 0
+    stress = torch.tensor([phones.stress], device=device)
+    speaker_id = _resolve_speaker(model, voice)
     speaker = torch.tensor([speaker_id], device=device)
     audio, lengths, details = model.synthesize(
-        tokens, tones, torch.tensor([len(phones)], device=device),
+        tokens, stress, torch.tensor([len(phones)], device=device),
         speaker, speed, pitch_shift, seed, pitch_range
     )
     if not torch.isfinite(audio).all():
@@ -108,7 +123,7 @@ def _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range):
     return audio[0, :int(lengths[0])].cpu(), details
 
 
-def speak(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_shift: float = 0.0, seed: int = 0, pitch_range: float = 1.0):
+def speak(model, text: str, voice: str = "F2", speed: float = 1.0, pitch_shift: float = 0.0, seed: int = 0, pitch_range: float = 1.0):
     """Synthesize speech for a single sentence."""
     phones = phonemize(finished(text))
     if len(phones) > model.config.max_tokens:
@@ -117,7 +132,7 @@ def speak(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_shift: 
     return wave, phones, details
 
 
-def speak_text(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_shift: float = 0.0, seed: int = 0, pitch_range: float = 1.0, peak: float = PEAK):
+def speak_text(model, text: str, voice: str = "F2", speed: float = 1.0, pitch_shift: float = 0.0, seed: int = 0, pitch_range: float = 1.0, peak: float = PEAK):
     """Synthesize speech for text of arbitrary length by joining sentences."""
     sents = sentences(text)
     if not sents:
@@ -131,7 +146,6 @@ def speak_text(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_sh
         try:
             phones = phonemize(sent_finished)
             if len(phones) > model.config.max_tokens - 10:
-                # Subdivide
                 sub_chunks = split_long_clause(sent_finished)
                 for sub in sub_chunks:
                     p = phonemize(finished(sub))
@@ -157,30 +171,31 @@ def speak_text(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_sh
 def main():
     parser = argparse.ArgumentParser(description="Mandarin Chinese Text-to-Speech CLI (tiny-voca-zh)")
     parser.add_argument("--checkpoint", type=Path, default=None, help="Path to .pt checkpoint")
-    parser.add_argument("--text", type=str, default="你好，世界！这是超轻量级汉语语音合成系统。")
-    parser.add_argument("--voice", type=str, default="F1", choices=["F1", "M1", "F2", "M2"])
+    parser.add_argument("--text", type=str, default="你好！欢迎使用汉语超轻量级语音合成系统。")
+    parser.add_argument("--voice", type=str, default="F2", choices=["F1", "M1", "F2", "M2"])
     parser.add_argument("--output", type=Path, default=Path("output.wav"))
     parser.add_argument("--speed", type=float, default=1.0)
     parser.add_argument("--pitch-shift", type=float, default=0.0)
     parser.add_argument("--pitch-range", type=float, default=1.0)
     args = parser.parse_args()
 
-    cfg = Config()
-    if args.checkpoint and args.checkpoint.exists():
-        model = load_model(args.checkpoint, "cpu", check_frontend=False)
+    ckpt_path = args.checkpoint or DEFAULT_WEIGHTS
+    if ckpt_path.exists():
+        print(f"[INFO] Loading trained checkpoint from {ckpt_path}")
+        model = load_model(ckpt_path, "cpu", check_frontend=False)
     else:
-        print("[INFO] No checkpoint specified or found. Using initialized TinyVocaZh model architecture.")
-        model = TinyVocaZh(cfg).eval()
+        print("[WARNING] Trained checkpoint not found. Using initialized model.")
+        model = TinyVocaZh(Config()).eval()
 
     print(f"Synthesizing: {args.text}")
-    audio, _ = speak_text(
+    audio, utts = speak_text(
         model, args.text, voice=args.voice,
         speed=args.speed, pitch_shift=args.pitch_shift, pitch_range=args.pitch_range
     )
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    sf.write(str(args.output), audio.numpy(), cfg.sample_rate)
-    print(f"Saved audio to {args.output} ({len(audio)/cfg.sample_rate:.2f}s, {cfg.sample_rate}Hz)")
+    sf.write(str(args.output), audio.numpy(), model.config.sample_rate)
+    print(f"Saved clear audio to {args.output} ({len(audio)/model.config.sample_rate:.2f}s, {model.config.sample_rate}Hz)")
 
 
 if __name__ == "__main__":

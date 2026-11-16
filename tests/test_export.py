@@ -20,15 +20,15 @@ def test_onnx_export_and_runtime(tmp_path):
 
     meta = metadata(model)
     assert meta["sample_rate"] == 24000
-    assert len(meta["symbols"]) == 78
-    assert "F1" in meta["voices"]
+    assert len(meta["symbols"]) == 76
+    assert "F2" in meta["voices"]
 
     # Verify with onnxruntime
     session = ort.InferenceSession(str(onnx_path))
     p = phonemize("你好，ONNX推理测试！")
 
     tokens = np.array([p.ids], dtype=np.int64)
-    tones = np.array([p.tones], dtype=np.int64)
+    stress = np.array([p.stress], dtype=np.int64)
     voice = np.array([0], dtype=np.int64)
     speed = np.array([1.0], dtype=np.float32)
     pitch_shift = np.array([0.0], dtype=np.float32)
@@ -36,7 +36,7 @@ def test_onnx_export_and_runtime(tmp_path):
 
     outputs = session.run(None, {
         "tokens": tokens,
-        "tones": tones,
+        "stress": stress,
         "voice": voice,
         "speed": speed,
         "pitch_shift": pitch_shift,
