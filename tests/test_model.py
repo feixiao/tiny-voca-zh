@@ -51,8 +51,12 @@ def test_model_synthesize():
 
 
 def test_model_speed_and_pitch():
-    cfg = Config()
-    model = TinyVocaZh(cfg).eval()
+    from tiny_voca_zh.infer import DEFAULT_WEIGHTS, load_model
+    if DEFAULT_WEIGHTS.exists():
+        model = load_model(DEFAULT_WEIGHTS, "cpu")
+    else:
+        model = TinyVocaZh(Config()).eval()
+        model.duration.out.bias.data[0] = 2.0
 
     p = phonemize("超快与超慢测试。")
     tokens = torch.tensor([p.ids])
