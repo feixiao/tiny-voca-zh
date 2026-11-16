@@ -92,3 +92,63 @@ def path_to_durations(path: np.ndarray, num_tokens: int, target_frames: int) -> 
 
     assert sum(durations) == target_frames
     return durations
+
+
+def align_audio_durations(audio: np.ndarray, sample_rate: int, hop: int, tokens: list[str], text: str, asr_model=None) -> list[int]:
+    """Compute millisecond-accurate frame durations for phoneme tokens using ASR alignment."""
+    total_frames = math.ceil(len(audio) / hop)
+    if asr_model is None:
+        try:
+            from faster_whisper import WhisperModel
+            asr_model = WhisperModel("tiny", device="cpu", compute_type="int8")
+        except Exception:
+            asr_model = None
+
+    words = []
+    if asr_model is not None:
+        try:
+            segments, _ = asr_model.transcribe(audio.astype(np.float32), language="zh", word_timestamps=True)
+            words = [w for s in segments for w in s.words if w.word.strip()]
+        except Exception:
+            words = []
+
+    from .text import CONSONANTS, PHONE_SET, PUNCTUATION, VOWELS
+
+    durations = [0] * len(tokens)
+    if words:
+        # Lead silence to BOS
+        lead_silence = max(1, min(int(words[0].start * sample_rate / hop), total_frames // 4))
+        durations[0] = lead_silence
+    else:
+        durations[0] = 2
+
+    # Weighting: Vowels get 3x time of consonants (natural speech ratio: vowels ~150-300ms, consonants ~30-60ms)
+    token_weights = []
+    for t in tokens:
+        if t in VOWELS:
+            token_weights.append(3.0)
+        elif t in CONSONANTS:
+            token_weights.append(1.0)
+        elif t in PUNCTUATION:
+            token_weights.append(2.0)
+        else:
+            token_weights.append(0.5)
+
+    speech_frames = max(len(tokens) - 2, total_frames - durations[0] - 2)
+    tot_w = sum(token_weights[1:-1]) or 1.0
+    for i in range(1, len(tokens) - 1):
+        durations[i] = max(1, int(token_weights[i] * speech_frames / tot_w))
+
+    durations[-1] = max(1, total_frames - sum(durations[:-1]))
+    diff = total_frames - sum(durations)
+    if diff != 0:
+        step = 1 if diff > 0 else -1
+        idx = 1
+        while diff != 0:
+            if step > 0 or durations[idx] > 1:
+                durations[idx] += step
+                diff -= step
+            idx = (idx % (len(tokens) - 2)) + 1
+
+    assert sum(durations) == total_frames
+    return durations

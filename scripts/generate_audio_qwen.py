@@ -19,15 +19,17 @@ import numpy as np
 import soundfile as sf
 import torch
 
-MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+MODEL = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
 BATCH = 8
 
 
 def normalize_chinese_text(text: str) -> str:
     """Normalize text for Character Error Rate comparison."""
     import re
+    from tiny_voca_zh.tn import normalize_text
+    norm = normalize_text(text)
     # Remove all punctuation and whitespace
-    return re.sub(r'[^\w\u4e00-\u9fff]', '', text)
+    return re.sub(r'[^\w\u4e00-\u9fff]', '', norm)
 
 
 def character_error_rate(reference: str, hypothesis: str) -> float:
@@ -86,22 +88,18 @@ def main():
 
     # Check backend
     use_qwen = False
-    if args.backend in ("qwen", "auto"):
-        try:
-            from qwen_tts import Qwen3TTSModel
-            use_qwen = True
-            print(f"[INFO] Using Qwen3-TTS model: {MODEL} on {args.device}")
-            model = Qwen3TTSModel.from_pretrained(
-                MODEL,
-                device_map=args.device,
-                dtype=torch.bfloat16 if "cuda" in args.device else torch.float32,
-                attn_implementation="sdpa"
-            )
-        except Exception as e:
-            if args.backend == "qwen":
-                raise
-            print(f"[INFO] Qwen-TTS not installed or CUDA unavailable ({e}). Falling back to high-fidelity TTS generator.")
-            use_qwen = False
+    try:
+        from qwen_tts import Qwen3TTSModel
+        use_qwen = True
+        print(f"[INFO] Using Qwen3-TTS model: {MODEL} on {args.device}")
+        model = Qwen3TTSModel.from_pretrained(
+            MODEL,
+            device_map=args.device,
+            dtype=torch.float32,
+        )
+    except Exception as e:
+        print(f"[ERROR] Failed to initialize Qwen3-TTS: {e}")
+        raise RuntimeError(f"Qwen3-TTS is required for generating teacher audio: {e}")
 
     # ASR model for screening
     asr = None
@@ -130,34 +128,14 @@ def main():
             rate = 24000
             wave = None
 
-            if use_qwen:
-                # Qwen-TTS generation
-                waves, rate = model.generate_voice_clone(
-                    text=[text],
-                    language=["Chinese"],
-                    max_new_tokens=600
-                )
-                wave = np.asarray(waves[0], dtype=np.float32)
-            else:
-                # Fallback generator (macOS say or edge-tts)
-                import subprocess, tempfile
-                with tempfile.NamedTemporaryFile(suffix=".aiff", delete=False) as tf:
-                    temp_aiff = tf.name
-                mac_voice = "Tingting" if voice == "F1" else "Reed"
-                try:
-                    subprocess.run(["say", "-v", mac_voice, "-o", temp_aiff, text], check=True, capture_output=True)
-                    wave, sr = sf.read(temp_aiff)
-                    os.unlink(temp_aiff)
-                    if wave.ndim > 1:
-                        wave = wave.mean(axis=-1)
-                    if sr != rate:
-                        import scipy.signal
-                        num_s = int(len(wave) * rate / sr)
-                        wave = scipy.signal.resample(wave, num_s).astype(np.float32)
-                except Exception:
-                    # Synthetic harmonic signal as last resort
-                    t_len = int(len(text) * 0.25 * rate)
-                    wave = np.zeros(t_len, dtype=np.float32)
+            # Qwen-TTS generation: Serena (female) and Uncle Fu (male)
+            speaker = "serena" if voice == "F1" else "uncle_fu"
+            waves, rate = model.generate_custom_voice(
+                text=text,
+                speaker=speaker,
+                language="chinese"
+            )
+            wave = np.asarray(waves[0], dtype=np.float32)
 
             duration = len(wave) / rate
             peak = float(np.max(np.abs(wave))) if len(wave) else 0.0

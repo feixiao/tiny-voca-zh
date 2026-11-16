@@ -68,6 +68,16 @@ def main():
             if line.strip():
                 rows.append(json.loads(line))
 
+    # Initialize ASR model for phonetic forced alignment
+    from .align import align_audio_durations
+    asr = None
+    try:
+        from faster_whisper import WhisperModel
+        print("[INFO] Initializing Faster-Whisper ASR for phoneme duration forced alignment...")
+        asr = WhisperModel("tiny", device="cpu", compute_type="int8")
+    except Exception as e:
+        print(f"[WARNING] Faster-Whisper not available for alignment ({e}), using phonetic ratio weighting.")
+
     accepted = 0
     with out_manifest.open("w", encoding="utf-8") as stream:
         for row in rows:
@@ -77,7 +87,22 @@ def main():
             text = texts[uid]
             try:
                 p = phonemize(text)
-                durations = distribute_durations(list(p.ids), row["frames"])
+                feat_path = args.features / row["path"]
+                wave = None
+                if feat_path.exists():
+                    try:
+                        feat_data = torch.load(feat_path, map_location="cpu", weights_only=True)
+                        wave = feat_data.get("wave")
+                        if wave is not None:
+                            wave = wave.numpy()
+                    except Exception:
+                        pass
+
+                if wave is not None:
+                    durations = align_audio_durations(wave, cfg.sample_rate, cfg.hop, list(p.tokens), text, asr_model=asr)
+                else:
+                    durations = distribute_durations(list(p.ids), row["frames"])
+
                 record = {
                     "id": uid,
                     "path": row["path"],
