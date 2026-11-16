@@ -79,8 +79,16 @@ class AnnotatedDataset:
 
         speaker_idx = c.speakers.index(row["speaker"]) if row["speaker"] in c.speakers else 0
 
+        # Ensure stress values are strictly within [0, c.num_stress - 1]
+        stress_vals = row.get("stress")
+        if stress_vals is None:
+            raw_tones = row.get("tones", [0] * len(row["tokens"]))
+            stress_vals = [1 if t in (1, 4) else (2 if t in (2, 3) else 0) for t in raw_tones]
+        stress_vals = [min(c.num_stress - 1, max(0, int(s))) for s in stress_vals]
+
         item = {
             "tokens": torch.tensor(row["tokens"], dtype=torch.long),
+            "stress": torch.tensor(stress_vals, dtype=torch.long),
             "tones": torch.tensor(row.get("tones", row.get("stress", [0] * len(row["tokens"]))), dtype=torch.long),
             "durations": torch.tensor(row["durations"], dtype=torch.long),
             "speaker": speaker_idx,
@@ -101,8 +109,8 @@ class AnnotatedDataset:
 
 def collate(items, device="cpu"):
     batch = {
-        key: pad_sequence([x[key] for x in items], batch_first=True).to(device)
-        for key in ("tokens", "tones", "durations", "mel", "prosody", "pitch_trusted", "wave")
+        key: pad_sequence([x[key] if key in x else x.get("stress", x.get("tones")) for x in items], batch_first=True).to(device)
+        for key in ("tokens", "stress", "tones", "durations", "mel", "prosody", "pitch_trusted", "wave")
     }
     batch["token_lengths"] = torch.tensor([x["tokens"].numel() for x in items], device=device)
     batch["frame_lengths"] = torch.tensor([x["mel"].shape[0] for x in items], device=device)

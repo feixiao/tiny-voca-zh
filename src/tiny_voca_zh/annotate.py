@@ -84,6 +84,7 @@ def main():
                     "frames": row["frames"],
                     "speaker": row["speaker"],
                     "tokens": list(p.ids),
+                    "stress": list(p.stress),
                     "tones": list(p.tones),
                     "durations": durations,
                     "frontend": frontend_fingerprint(),

@@ -141,20 +141,160 @@ def export_model(model, path, step, annotation=None):
 def main():
     parser = argparse.ArgumentParser(description="Train tiny-voca-zh")
     parser.add_argument("--train", type=Path, required=True, help="Path to train.jsonl annotations")
-    parser.add_argument("--validation", type=Path, default=None)
-    parser.add_argument("--output", type=Path, default=Path("runs/default"))
-    parser.add_argument("--steps", type=int, default=100000)
-    parser.add_argument("--lr", type=float, default=2e-4)
-    parser.add_argument("--gan-start", type=int, default=8000)
-    parser.add_argument("--save-every", type=int, default=5000)
-    parser.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument("--validation", type=Path, default=None, help="Path to validation.jsonl annotations")
+    parser.add_argument("--output", type=Path, default=Path("runs/default"), help="Output run directory")
+    parser.add_argument("--steps", type=int, default=104000, help="Total training steps")
+    parser.add_argument("--lr", type=float, default=2e-4, help="Base learning rate")
+    parser.add_argument("--warmup", type=int, default=1000, help="Warmup steps")
+    parser.add_argument("--half-life", type=int, default=50000, help="Learning rate half-life steps")
+    parser.add_argument("--gan-start", type=int, default=8000, help="Step to start GAN training")
+    parser.add_argument("--gan-ratio", type=float, default=0.7, help="GAN loss weighting ratio")
+    parser.add_argument("--teacher-hold", type=int, default=10000, help="Steps holding teacher forcing at 1.0")
+    parser.add_argument("--teacher-ramp", type=int, default=50000, help="Steps ramping down teacher forcing")
+    parser.add_argument("--teacher-final", type=float, default=0.0, help="Final teacher forcing probability")
+    parser.add_argument("--frame-budget", type=int, default=1200, help="Target max frames per batch")
+    parser.add_argument("--max-batch", type=int, default=32, help="Max utterances per batch")
+    parser.add_argument("--log-every", type=int, default=50, help="Log metrics interval")
+    parser.add_argument("--save-every", type=int, default=5000, help="Checkpoint interval")
+    parser.add_argument("--device", type=str, default="auto", help="Device: cuda, mps, cpu, or auto")
+    parser.add_argument("--seed", type=int, default=20261116)
     args = parser.parse_args()
 
+    if args.device == "auto":
+        if torch.cuda.is_available():
+            device = "cuda"
+        elif torch.backends.mps.is_available():
+            device = "mps"
+        else:
+            device = "cpu"
+    else:
+        device = args.device
+
+    torch.manual_seed(args.seed)
     args.output.mkdir(parents=True, exist_ok=True)
     cfg = Config()
-    system = TrainingSystem(cfg).to(args.device)
-    critics = Discriminators().to(args.device)
-    print(f"Initialized training system on {args.device} for {args.steps} steps.")
+
+    print(f"=== Starting tiny-voca-zh Training ===")
+    print(f"Device: {device}")
+    print(f"Steps: {args.steps} (GAN activates at step {args.gan_start})")
+    print(f"Output: {args.output.resolve()}")
+
+    # Datasets
+    train_dataset = AnnotatedDataset(args.train, cfg)
+    print(f"Loaded training dataset: {len(train_dataset)} utterances")
+    sampler = BucketSampler(train_dataset.lengths, frame_budget=args.frame_budget, max_batch=args.max_batch, seed=args.seed)
+
+    val_dataset = None
+    if args.validation and args.validation.exists():
+        val_dataset = AnnotatedDataset(args.validation, cfg)
+        print(f"Loaded validation dataset: {len(val_dataset)} utterances")
+
+    # Models
+    system = TrainingSystem(cfg).to(device)
+    critics = Discriminators().to(device)
+
+    optimizer = torch.optim.AdamW(system.parameters(), lr=args.lr, betas=(0.8, 0.99), eps=1e-8, weight_decay=1e-2)
+    critic_optimizer = torch.optim.AdamW(critics.parameters(), lr=args.lr, betas=(0.8, 0.99), eps=1e-8, weight_decay=1e-2)
+
+    log_path = args.output / "train_log.jsonl"
+    start_time = time.time()
+    rolling_terms = defaultdict(float)
+    rolling_count = 0
+
+    print(f"Beginning training loop...")
+    for step in range(1, args.steps + 1):
+        step_lr = learning_rate(step, base=args.lr, warmup=args.warmup, half_life=args.half_life)
+        for pg in optimizer.param_groups:
+            pg["lr"] = step_lr
+        for pg in critic_optimizer.param_groups:
+            pg["lr"] = step_lr
+
+        tp = teacher_probability(step, hold=args.teacher_hold, ramp=args.teacher_ramp, final=args.teacher_final)
+
+        # Batch
+        indices = sampler.next()
+        batch = collate([train_dataset[i] for i in indices], device=device)
+
+        # Generator forward
+        loss, terms, aux = system.objective(batch, teacher_probability=tp)
+
+        # Phase 2: Adversarial GAN vs Phase 1: Pure Spectral
+        if step >= args.gan_start:
+            lengths_samples = batch["frame_lengths"] * cfg.hop
+            min_len = int(lengths_samples.min().item())
+            crop_sz = min(8192, min_len)
+            fake_crops, real_crops, _ = crops(aux["wave"], batch["wave"], lengths_samples, size=crop_sz, count=2)
+
+            # Discriminator step
+            real_critics = critics(real_crops)
+            fake_critics = critics(fake_crops.detach())
+            d_loss = discriminator_loss(real_critics, fake_critics)
+            critic_optimizer.zero_grad()
+            d_loss.backward()
+            torch.nn.utils.clip_grad_norm_(critics.parameters(), 10.0)
+            critic_optimizer.step()
+
+            # Generator GAN step
+            fake_critics_gen = critics(fake_crops)
+            adv_loss, match_loss = generator_gan_loss(real_critics, fake_critics_gen)
+            gen_loss = loss + args.gan_ratio * (1.0 * adv_loss + 2.0 * match_loss)
+            optimizer.zero_grad()
+            gen_loss.backward()
+            torch.nn.utils.clip_grad_norm_(system.parameters(), 1.0)
+            optimizer.step()
+
+            terms["d_loss"] = d_loss.detach()
+            terms["adv_loss"] = adv_loss.detach()
+            terms["match_loss"] = match_loss.detach()
+        else:
+            optimizer.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(system.parameters(), 1.0)
+            optimizer.step()
+
+        for k, v in terms.items():
+            if isinstance(v, torch.Tensor):
+                rolling_terms[k] += v.item()
+            elif isinstance(v, (int, float)):
+                rolling_terms[k] += float(v)
+        rolling_count += 1
+
+        # Periodic logging
+        if step % args.log_every == 0 or step == args.steps:
+            elapsed = time.time() - start_time
+            avg_terms = {k: v / rolling_count for k, v in rolling_terms.items()}
+            msg = (
+                f"Step {step:6d}/{args.steps} | LR {step_lr:.2e} | TP {tp:.2f} | "
+                f"Loss {avg_terms.get('base_loss', 0.0):.4f} | Mel {avg_terms.get('mel', 0.0):.4f} | "
+                f"STFT {avg_terms.get('stft', 0.0):.4f} | Dur {avg_terms.get('duration', 0.0):.4f} | "
+                f"Pitch {avg_terms.get('pitch', 0.0):.4f} | Rate {step / elapsed:.1f} steps/s"
+            )
+            if step >= args.gan_start:
+                msg += f" | D-Loss {avg_terms.get('d_loss', 0.0):.4f}"
+            print(msg)
+
+            log_entry = {
+                "step": step,
+                "elapsed": elapsed,
+                "lr": step_lr,
+                "tp": tp,
+                **avg_terms
+            }
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(log_entry) + "\n")
+
+            rolling_terms.clear()
+            rolling_count = 0
+
+        # Periodic checkpoint
+        if step % args.save_every == 0 or step == args.steps:
+            ckpt_path = args.output / f"checkpoint_{step:06d}.pt"
+            export_model(system.model, ckpt_path, step=step, annotation=train_dataset.annotation)
+            latest_path = args.output / "checkpoint_latest.pt"
+            export_model(system.model, latest_path, step=step, annotation=train_dataset.annotation)
+            print(f"[Checkpoint] Exported step {step} -> {ckpt_path}")
+
+    print(f"Training finished successfully in {time.time() - start_time:.1f}s.")
 
 
 if __name__ == "__main__":

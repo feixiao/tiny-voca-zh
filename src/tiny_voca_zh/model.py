@@ -118,15 +118,16 @@ class Predictor(nn.Module):
 def pulse_train(f0, sample_rate, hop, limit=0.47, phase=None):
     """Band-limited pulse train [B, T*hop] with unit power for f0 [B, T] in Hz."""
     frames = f0.shape[1]
-    knots = torch.log(f0.double().clamp_min(1.0))
+    calc_dtype = torch.float32 if f0.device.type == "mps" else torch.float64
+    knots = torch.log(f0.to(calc_dtype).clamp_min(1.0))
     knots = torch.cat((knots, knots[:, -1:]), dim=1)
-    position = torch.arange(frames * hop, device=f0.device, dtype=torch.float64) / hop
+    position = torch.arange(frames * hop, device=f0.device, dtype=calc_dtype) / hop
     low = position.floor().long()
     weight = position - low
     frequency = torch.exp(knots[:, low] * (1 - weight) + knots[:, low + 1] * weight)
     theta = 2 * math.pi * torch.cumsum(frequency / sample_rate, dim=1)
     if phase is not None:
-        theta = theta + phase.double()[:, None]
+        theta = theta + phase.to(calc_dtype)[:, None]
     theta = torch.remainder(theta, 2 * math.pi)
     harmonics = (limit * sample_rate / frequency).clamp_min(1.0)
     whole = torch.floor(harmonics)
