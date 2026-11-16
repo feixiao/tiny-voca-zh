@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tiny-voca-zh (超轻量级汉语语音合成)</title>
+<meta name="description" content="tiny-voca-zh 是一个仅 4.5M 参数的超轻量级汉语端到端语音合成模型，纯客户端在浏览器内运行。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23171512'/%3E%3Cpath d='M8 13v6M12 9v14M16 12v8M20 7v18M24 13v6' stroke='%23f4efe6' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --paper: #f7f4ed; --ink: #1b1915; --muted: #6d665b; --line: #dcd5c7; --panel: #fffdf9;
+    --accent: #c04824; --accent-ink: #fff; --ok: #2f6b3c;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --serif: "Noto Serif SC", "Songti SC", "Source Han Serif SC", STSong, Georgia, serif;
+    --ui: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --paper: #141311; --ink: #ebe5d9; --muted: #999183; --line: #343029; --panel: #1c1a17; --accent: #e57342; --accent-ink: #141311; --ok: #7fbf8c; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6 var(--ui); }
+  main { max-width: 780px; margin: 0 auto; padding: 48px 20px 72px; }
+  header h1 { font: 700 40px/1.1 var(--serif); letter-spacing: -0.01em; margin: 0 0 12px; }
+  header p { margin: 0; color: var(--muted); max-width: 60ch; }
+  header p strong { color: var(--ink); font-weight: 600; }
+  .badge { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 4px; background: var(--line); color: var(--muted); font-weight: 500; margin-left: 8px; vertical-align: middle; }
+  .panel { margin-top: 32px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.03); }
+  textarea { width: 100%; min-height: 140px; resize: vertical; border: 0; outline: 0; background: transparent; color: inherit; font: 18px/1.6 var(--serif); padding: 4px; }
+  .examples { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
+  .examples button { font: 13px var(--ui); color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; cursor: pointer; transition: all 0.15s; }
+  .examples button:hover { color: var(--ink); border-color: var(--muted); }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px; }
+  .voices { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .voices label { padding: 6px 14px; font-size: 14px; cursor: pointer; color: var(--muted); transition: background 0.15s; }
+  .voices input { position: absolute; opacity: 0; pointer-events: none; }
+  .voices input:checked + span { color: var(--ink); font-weight: 600; }
+  .voices label:has(input:checked) { background: var(--paper); }
+  .speed { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+  .speed input { width: 110px; accent-color: var(--accent); cursor: pointer; }
+  .speed output { font: 13px var(--mono); color: var(--ink); min-width: 3.5ch; }
+  #speak { margin-left: auto; min-width: 7em; font: 600 15px var(--ui); color: var(--accent-ink); background: var(--accent); border: 0; border-radius: 8px; padding: 10px 20px; cursor: pointer; transition: opacity 0.15s; }
+  #speak:disabled { opacity: 0.45; cursor: default; }
+  #speak:not(:disabled):hover { opacity: 0.9; }
+  .status { margin-top: 16px; font-size: 14px; color: var(--muted); min-height: 22px; display: flex; align-items: center; gap: 8px; }
+  .bar { height: 3px; background: var(--line); border-radius: 2px; margin-top: 8px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.15s; }
+  .bar[hidden] { display: none; }
+  .result[hidden] { display: none; }
+  .result { margin-top: 24px; }
+  audio { width: 100%; outline: none; }
+  dl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 16px 0 0; }
+  dl div { border-top: 1px solid var(--line); padding-top: 8px; }
+  dt { font-size: 12px; color: var(--muted); }
+  dd { margin: 2px 0 0; font: 14px var(--mono); }
+  .facts { margin-top: 40px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; border-top: 1px solid var(--line); }
+  .facts div { padding: 16px 12px 16px 0; border-bottom: 1px solid var(--line); }
+  .facts b { display: block; font: 600 20px var(--serif); }
+  .facts span { font-size: 13px; color: var(--muted); }
+  footer { margin-top: 40px; font-size: 14px; color: var(--muted); }
+  footer a { color: var(--ink); text-underline-offset: 3px; margin-right: 16px; text-decoration: underline; }
+  @media (max-width: 600px) {
+    header h1 { font-size: 30px; } main { padding-top: 30px; }
+    dl { grid-template-columns: repeat(2, 1fr); } .facts { grid-template-columns: repeat(2, 1fr); }
+    #speak { margin-left: 0; width: 100%; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>tiny-voca-zh <span class="badge">4.5M 参数</span></h1>
+    <p>专为现代汉语打造的<strong>超轻量级文本转语音模型</strong>。无需后端服务器，无需繁重声码器，纯浏览器客户端使用 WebAssembly/ONNX 秒级实时合成。</p>
+  </header>
+
+  <section class="panel">
+    <textarea id="text" spellcheck="false" aria-label="输入需要合成的汉语句子">你好！欢迎使用 tiny-voca-zh 超轻量级汉语语音合成系统。它仅有 4.5M 参数，在浏览器端完全离线运行！</textarea>
+    <div class="examples" id="examples">
+      <button data-text="你好！欢迎使用 tiny-voca-zh 超轻量级汉语语音合成系统。它仅有 4.5M 参数，在浏览器端完全离线运行！">常规介绍</button>
+      <button data-text="今年是2026年，温度是25.5度，价格是一百二十元，任务完成了80%！">文本归一化与数字</button>
+      <button data-text="一个好人，一天的工作，不是所有人都明白。看看我的手提包！">汉语多音与变调</button>
+      <button data-text="春江潮水连海平，海上明月共潮生。滟滟随波千万里，何处春江无月明！">唐诗韵律</button>
+    </div>
+    <div class="controls">
+      <div class="voices" role="radiogroup" aria-label="Voice">
+        <label><input type="radio" name="voice" value="F1" checked><span>F1 (女声)</span></label>
+        <label><input type="radio" name="voice" value="M1"><span>M1 (男声)</span></label>
+        <label><input type="radio" name="voice" value="F2"><span>F2 (女声2)</span></label>
+        <label><input type="radio" name="voice" value="M2"><span>M2 (男声2)</span></label>
+      </div>
+      <label class="speed">语速 <input id="speed" type="range" min="0.7" max="1.4" step="0.05" value="1.0"><output id="speed-value">1.00</output></label>
+      <button id="speak" disabled>正在初始化</button>
+    </div>
+  </section>
+
+  <div class="status" id="status" role="status">正在加载语音模型与拼音引擎…</div>
+  <div class="bar" id="bar"><i></i></div>
+
+  <section class="result" id="result" hidden>
+    <audio id="audio" controls></audio>
+    <dl>
+      <div><dt>音频时长</dt><dd id="stat-duration">0.00s</dd></div>
+      <div><dt>合成耗时</dt><dd id="stat-elapsed">0.00s</dd></div>
+      <div><dt>实时率 (RTF)</dt><dd id="stat-rtf">0.00</dd></div>
+      <div><dt>采样率</dt><dd id="stat-sr">24000 Hz</dd></div>
+    </dl>
+  </section>
+
+  <section class="facts">
+    <div><b>4,539,019</b><span>模型参数总量 (~18MB)</span></div>
+    <div><b>&gt;70x 实时率</b><span>纯 CPU / 浏览器极速运行</span></div>
+    <div><b>自研源-滤波合成</b><span>无需庞大的 HiFi-GAN 神经声码器</span></div>
+    <div><b>汉语拼音 + 变调</b><span>一/不/三三连上/轻声变调规则全面支持</span></div>
+    <div><b>多音字与文本规范</b><span>数字、时间、百分比、货币无缝转化</span></div>
+    <div><b>100% 纯客户端</b><span>零数据上传，完全保护用户隐私</span></div>
+  </section>
+
+  <footer>
+    <a href="https://github.com/n4ze3m/tiny-voca" target="_blank" rel="noopener">参考: tiny-voca</a>
+    <a href="https://github.com/fx/tiny-voca-zh" target="_blank" rel="noopener">GitHub 仓库</a>
+    <p>遵循 Apache-2.0 开源协议。基于 FastSpeech 2、DDSP 与时变同态滤波原理设计。</p>
+  </footer>
+</main>
+
+<script src="player.js"></script>
+<script>
+  const textInput = document.getElementById("text");
+  const speakBtn = document.getElementById("speak");
+  const statusEl = document.getElementById("status");
+  const barEl = document.getElementById("bar");
+  const barInner = barEl.querySelector("i");
+  const resultEl = document.getElementById("result");
+  const audioEl = document.getElementById("audio");
+  const speedInput = document.getElementById("speed");
+  const speedOutput = document.getElementById("speed-value");
+
+  let worker = new Worker("worker.js");
+  let audioCtx = null;
+  let player = null;
+  let currentRequestId = 0;
+
+  speedInput.addEventListener("input", () => {
+    speedOutput.textContent = parseFloat(speedInput.value).toFixed(2);
+  });
+
+  document.getElementById("examples").addEventListener("click", (e) => {
+    if (e.target.dataset.text) {
+      textInput.value = e.target.dataset.text;
+      textInput.focus();
+    }
+  });
+
+  function getSelectedVoice() {
+    const checked = document.querySelector('input[name="voice"]:checked');
+    return checked ? checked.value : "F1";
+  }
+
+  worker.onmessage = (e) => {
+    const msg = e.data;
+    if (msg.type === "status") {
+      statusEl.textContent = msg.text;
+      if (typeof msg.progress === "number") {
+        barEl.hidden = false;
+        barInner.style.width = (msg.progress * 100) + "%";
+      }
+    } else if (msg.type === "ready") {
+      statusEl.textContent = "就绪，点击“开始合成”发音";
+      barEl.hidden = true;
+      speakBtn.disabled = false;
+      speakBtn.textContent = "开始合成";
+    } else if (msg.type === "sentence") {
+      if (player && msg.id === currentRequestId) {
+        player.add(msg.samples, msg.sampleRate);
+      }
+    } else if (msg.type === "done") {
+      if (msg.id === currentRequestId) {
+        if (player) player.end();
+        speakBtn.disabled = false;
+        speakBtn.textContent = "开始合成";
+        statusEl.textContent = "合成完成";
+        resultEl.hidden = false;
+        document.getElementById("stat-duration").textContent = msg.duration.toFixed(2) + "s";
+        document.getElementById("stat-elapsed").textContent = msg.elapsed.toFixed(2) + "s";
+        document.getElementById("stat-rtf").textContent = msg.rtf.toFixed(3);
+        document.getElementById("stat-sr").textContent = msg.sampleRate + " Hz";
+
+        // Convert PCM to WAV Blob for audio element
+        const wavBlob = pcmToWav(msg.samples, msg.sampleRate);
+        audioEl.src = URL.createObjectURL(wavBlob);
+      }
+    } else if (msg.type === "error") {
+      statusEl.textContent = "发生错误: " + msg.error;
+      speakBtn.disabled = false;
+      speakBtn.textContent = "重试";
+    }
+  };
+
+  worker.postMessage({ type: "load" });
+
+  speakBtn.addEventListener("click", () => {
+    const text = textInput.value.trim();
+    if (!text) return;
+
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (!player) player = livePlayer(audioCtx);
+    player.begin();
+
+    currentRequestId++;
+    speakBtn.disabled = true;
+    speakBtn.textContent = "合成中…";
+    statusEl.textContent = "正在逐句合成音频…";
+
+    worker.postMessage({
+      type: "speak",
+      id: currentRequestId,
+      text: text,
+      voice: getSelectedVoice(),
+      speed: parseFloat(speedInput.value),
+      pitchShift: 0.0,
+      pitchRange: 1.0
+    });
+  });
+
+  function pcmToWav(samples, sampleRate) {
+    const buffer = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(buffer);
+    function writeString(offset, string) {
+      for (let i = 0; i < string.length; i++) view.setUint8(offset + i, string.charCodeAt(i));
+    }
+    writeString(0, 'RIFF');
+    view.setUint32(4, 36 + samples.length * 2, true);
+    writeString(8, 'WAVE');
+    writeString(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, 1, true); // mono
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeString(36, 'data');
+    view.setUint32(40, samples.length * 2, true);
+    let offset = 44;
+    for (let i = 0; i < samples.length; i++) {
+      let s = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+      offset += 2;
+    }
+    return new Blob([view], { type: 'audio/wav' });
+  }
+</script>
+</body>
+</html>

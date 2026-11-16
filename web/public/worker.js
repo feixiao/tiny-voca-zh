@@ -1,0 +1,302 @@
+// tiny-voca-zh Web Worker: Client-side Mandarin Chinese TTS with ONNX Runtime Web.
+
+const ORT = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
+importScripts(ORT + "ort.wasm.min.js");
+
+let session = null;
+let config = null;
+let pinyinDict = null;
+let symbolToId = {};
+
+const status = (text, progress) => postMessage({ type: "status", text, progress });
+
+const INITIALS = [
+  "zh", "ch", "sh", "b", "p", "m", "f", "d", "t", "n", "l",
+  "g", "k", "h", "j", "q", "x", "r", "z", "c", "s", "y", "w"
+];
+
+const DIGITS = { "0": "零", "1": "一", "2": "二", "3": "三", "4": "四", "5": "五", "6": "六", "7": "七", "8": "八", "9": "九" };
+const UNITS = ["", "十", "百", "千"];
+const BIG_UNITS = ["", "万", "亿"];
+
+function numToChineseSection(s) {
+  let val = parseInt(s, 10);
+  if (val === 0) return "";
+  let res = "", zeroFlag = false;
+  s = s.padStart(4, "0");
+  for (let i = 0; i < 4; i++) {
+    let d = parseInt(s[i], 10);
+    let u = UNITS[3 - i];
+    if (d !== 0) {
+      if (zeroFlag) { res += "零"; zeroFlag = false; }
+      res += DIGITS[s[i]] + u;
+    } else if (res) {
+      zeroFlag = true;
+    }
+  }
+  if (res.startsWith("一十")) res = res.slice(1);
+  return res;
+}
+
+function numToChinese(n) {
+  if (n === 0) return "零";
+  if (n < 0) return "负" + numToChinese(-n);
+  let s = String(n);
+  let groups = [];
+  while (s.length > 0) {
+    groups.push(s.slice(Math.max(0, s.length - 4)));
+    s = s.slice(0, Math.max(0, s.length - 4));
+  }
+  let res = "";
+  for (let i = 0; i < groups.length; i++) {
+    let sec = numToChineseSection(groups[i]);
+    if (sec) {
+      res = sec + BIG_UNITS[i] + res;
+    } else if (res && !res.startsWith("零")) {
+      res = "零" + res;
+    }
+  }
+  res = res.replace(/零+/g, "零").replace(/零+$/, "");
+  if (res.startsWith("一十")) res = res.slice(1);
+  return res || "零";
+}
+
+function normalizeNumbers(text) {
+  text = text.replace(/(\d{2,4})年/g, (_, y) => y.split("").map(d => DIGITS[d] || d).join("") + "年");
+  text = text.replace(/(\d{1,2}):(\d{2})/g, (_, h, m) => {
+    let hs = numToChinese(parseInt(h, 10));
+    let mi = parseInt(m, 10);
+    return hs + "点" + (mi === 0 ? "整" : (mi === 30 ? "半" : numToChinese(mi) + "分"));
+  });
+  text = text.replace(/[¥￥](\d+(\.\d+)?)/g, (_, val) => numToChinese(Math.floor(parseFloat(val))) + "元");
+  text = text.replace(/(\d+(\.\d+)?)%/g, (_, val) => "百分之" + numToChinese(Math.floor(parseFloat(val))));
+  text = text.replace(/(\d+)\.(\d+)/g, (_, i, d) => numToChinese(parseInt(i, 10)) + "点" + d.split("").map(x => DIGITS[x] || x).join(""));
+  text = text.replace(/\d{7,}/g, m => m.split("").map(x => DIGITS[x] || x).join(""));
+  text = text.replace(/\d+/g, m => numToChinese(parseInt(m, 10)));
+  return text;
+}
+
+function normalizePunct(text) {
+  const map = {
+    "：": ":", "；": ";", "，": ",", "。": ".", "！": "!", "？": "?",
+    "“": '"', "”": '"', "‘": "'", "’": "'", "（": "(", "）": ")",
+    "【": "(", "】": ")", "《": '"', "》": '"', "、": ",", "—": "—", "……": "…", "～": "—"
+  };
+  for (let k in map) text = text.replaceAll(k, map[k]);
+  return text;
+}
+
+function splitPinyin(pyStr) {
+  pyStr = pyStr.toLowerCase().trim();
+  if (!pyStr) return ["", "", 0];
+  let tone = 5;
+  let last = pyStr.slice(-1);
+  if (/\d/.test(last)) {
+    tone = parseInt(last, 10) || 5;
+    pyStr = pyStr.slice(0, -1);
+  }
+  pyStr = pyStr.replace(/ü/g, "v").replace(/u:/g, "v");
+  if (/^[jqxy]/.test(pyStr)) {
+    let p = pyStr[0], rest = pyStr.slice(1);
+    if (rest === "u") rest = "v";
+    else if (rest === "ue") rest = "ve";
+    else if (rest === "uan") rest = "van";
+    else if (rest === "un") rest = "vn";
+    pyStr = p + rest;
+  }
+  let init = "";
+  for (let i of INITIALS) {
+    if (pyStr.startsWith(i)) {
+      init = i;
+      pyStr = pyStr.slice(i.length);
+      break;
+    }
+  }
+  let fin = pyStr;
+  if (fin === "ue") fin = "ve";
+  else if (fin === "uen") fin = "un";
+  else if (fin === "uei") fin = "ui";
+  else if (fin === "iou") fin = "iu";
+  return [init, fin, tone];
+}
+
+function phonemize(text) {
+  text = normalizeNumbers(text);
+  text = normalizePunct(text);
+  let parsed = [];
+  for (let i = 0; i < text.length; i++) {
+    let ch = text[i];
+    if (/[\s,.\?!;:\"\'()—…]/.test(ch)) {
+      if (!/\s/.test(ch)) parsed.push([ch, "", "", 0]);
+    } else if (pinyinDict && pinyinDict[ch]) {
+      let py = pinyinDict[ch];
+      let [init, fin, tone] = splitPinyin(py);
+      parsed.push([ch, init, fin, tone]);
+    }
+  }
+
+  // Tone Sandhi
+  for (let i = 0; i < parsed.length; i++) {
+    let [ch, init, fin, tone] = parsed[i];
+    let next = i + 1 < parsed.length ? parsed[i + 1] : null;
+    let nextTone = next ? next[3] : 0;
+    // AA reduplication -> neutral
+    if (next && ch === next[0]) parsed[i + 1][3] = 5;
+    if ("的地得了吗呢吧啊呀哪么们子头".includes(ch)) parsed[i][3] = 5;
+    if (ch === "不") {
+      if (nextTone === 4) parsed[i][3] = 2;
+    }
+    if (ch === "一") {
+      if (nextTone === 4) parsed[i][3] = 2;
+      else if (nextTone >= 1 && nextTone <= 3) parsed[i][3] = 4;
+    }
+  }
+  // 3-3 sandhi
+  for (let i = 0; i < parsed.length - 1; i++) {
+    if (parsed[i][3] === 3 && parsed[i + 1][3] === 3) parsed[i][3] = 2;
+  }
+
+  let tokens = ["<bos>"];
+  let ids = [symbolToId["<bos>"] || 1];
+  let tones = [0];
+
+  for (let [ch, init, fin, tone] of parsed) {
+    if (!init && !fin) {
+      if (ch in symbolToId) {
+        tokens.push(ch);
+        ids.push(symbolToId[ch]);
+        tones.push(0);
+      }
+    } else {
+      if (init && init in symbolToId) {
+        tokens.push(init);
+        ids.push(symbolToId[init]);
+        tones.push(tone);
+      }
+      if (fin && fin in symbolToId) {
+        tokens.push(fin);
+        ids.push(symbolToId[fin]);
+        tones.push(tone);
+      }
+    }
+  }
+  tokens.push("<eos>");
+  ids.push(symbolToId["<eos>"] || 2);
+  tones.push(0);
+  return { tokens, ids, tones };
+}
+
+async function load() {
+  try {
+    status("正在加载模型配置…", 0.1);
+    config = await (await fetch("assets/config.json")).json();
+    for (let i = 0; i < config.symbols.length; i++) {
+      symbolToId[config.symbols[i]] = i;
+    }
+
+    status("正在加载汉语拼音词典…", 0.3);
+    pinyinDict = await (await fetch("assets/pinyin_dict.json")).json();
+
+    status("正在加载 ONNX 语音合成模型…", 0.6);
+    ort.env.wasm.wasmPaths = ORT;
+    ort.env.wasm.numThreads = 2;
+    const modelResponse = await fetch("assets/model.onnx");
+    const modelBuffer = await modelResponse.arrayBuffer();
+
+    status("正在初始化推理引擎…", 0.9);
+    session = await ort.InferenceSession.create(modelBuffer, { executionProviders: ["wasm"] });
+
+    status("就绪", 1.0);
+    postMessage({ type: "ready", config });
+  } catch (err) {
+    postMessage({ type: "error", error: err.message });
+  }
+}
+
+async function synthesizeSentence(text, voiceIdx, speed, pitchShift, pitchRange) {
+  const p = phonemize(text);
+  if (p.ids.length <= 2) return null;
+
+  const N = p.ids.length;
+  const tokensTensor = new ort.Tensor("int64", BigInt64Array.from(p.ids.map(BigInt)), [1, N]);
+  const tonesTensor = new ort.Tensor("int64", BigInt64Array.from(p.tones.map(BigInt)), [1, N]);
+  const voiceTensor = new ort.Tensor("int64", BigInt64Array.from([BigInt(voiceIdx)]), [1]);
+  const speedTensor = new ort.Tensor("float32", Float32Array.from([speed]), [1]);
+  const pitchShiftTensor = new ort.Tensor("float32", Float32Array.from([pitchShift]), [1]);
+  const pitchRangeTensor = new ort.Tensor("float32", Float32Array.from([pitchRange]), [1]);
+
+  const feeds = {
+    tokens: tokensTensor,
+    tones: tonesTensor,
+    voice: voiceTensor,
+    speed: speedTensor,
+    pitch_shift: pitchShiftTensor,
+    pitch_range: pitchRangeTensor
+  };
+
+  const results = await session.run(feeds);
+  const audioData = results.audio.data;
+  return new Float32Array(audioData);
+}
+
+function splitSentences(text) {
+  return text.split(/([。！？!?；;\n]+)/).reduce((acc, part, idx, arr) => {
+    if (idx % 2 === 0) {
+      let punct = arr[idx + 1] || "";
+      let s = (part + punct).trim();
+      if (s) acc.push(s);
+    }
+    return acc;
+  }, []);
+}
+
+onmessage = async (e) => {
+  const msg = e.data;
+  if (msg.type === "load") {
+    await load();
+  } else if (msg.type === "speak") {
+    const { id, text, voice, speed = 1.0, pitchShift = 0.0, pitchRange = 1.0 } = msg;
+    const sents = splitSentences(text);
+    const voiceIdx = config.voices.indexOf(voice) >= 0 ? config.voices.indexOf(voice) : 0;
+
+    let fullAudio = [];
+    let totalSamples = 0;
+    const startTime = performance.now();
+
+    for (let i = 0; i < sents.length; i++) {
+      const sent = sents[i];
+      const audio = await synthesizeSentence(sent, voiceIdx, speed, pitchShift, pitchRange);
+      if (audio && audio.length > 0) {
+        fullAudio.push(audio);
+        totalSamples += audio.length;
+        postMessage({
+          type: "sentence",
+          id,
+          sentenceIndex: i,
+          totalSentences: sents.length,
+          samples: audio,
+          sampleRate: config.sample_rate
+        });
+      }
+    }
+
+    const elapsed = (performance.now() - startTime) / 1000;
+    const audioSeconds = totalSamples / config.sample_rate;
+    const merged = new Float32Array(totalSamples);
+    let offset = 0;
+    for (let c of fullAudio) {
+      merged.set(c, offset);
+      offset += c.length;
+    }
+
+    postMessage({
+      type: "done",
+      id,
+      samples: merged,
+      sampleRate: config.sample_rate,
+      duration: audioSeconds,
+      elapsed,
+      rtf: elapsed / Math.max(audioSeconds, 0.01)
+    });
+  }
+};

@@ -1,0 +1,142 @@
+"""Training data: acoustic feature files joined with annotation manifests for tiny-voca-zh."""
+
+import hashlib
+import json
+from pathlib import Path
+import torch
+from torch.nn.utils.rnn import pad_sequence
+
+from .config import Config
+from .text import FINAL_IDS, PHONE_IDS, frontend_fingerprint
+
+
+def continuous_pitch(pitch, voiced, default=0.0, window=5, tolerance=0.45):
+    """Clean a pitch track and make it continuous across unvoiced frames."""
+    voiced = voiced > 0.5
+    trusted = voiced.clone()
+    if int(voiced.sum()) >= 3:
+        values = pitch[voiced]
+        padded = torch.nn.functional.pad(values[None, None], (window // 2, window // 2), mode="replicate")[0, 0]
+        median = padded.unfold(0, window, 1).median(dim=1).values
+        trusted[voiced.nonzero().squeeze(1)[(values - median).abs() > tolerance]] = False
+    index = trusted.nonzero().squeeze(1)
+    if index.numel() == 0:
+        return torch.full_like(pitch, default), trusted.float()
+    position = torch.arange(pitch.numel())
+    right = torch.searchsorted(index, position).clamp(max=index.numel() - 1)
+    left = (torch.searchsorted(index, position, right=True) - 1).clamp(min=0)
+    a, b = index[left], index[right]
+    span = (b - a).clamp(min=1).float()
+    weight = ((position - a).float() / span).clamp(0, 1)
+    curve = pitch[a] * (1 - weight) + pitch[b] * weight
+    return curve, trusted.float()
+
+
+class AnnotatedDataset:
+    """Dataset of annotated Mandarin Chinese utterances."""
+
+    def __init__(self, manifest, config: Config, acoustic_root=None, cache=True, voiced_vowels=False):
+        self.manifest = Path(manifest)
+        self.config = config
+        metadata_path = self.manifest.parent / "annotations.json"
+        if metadata_path.exists():
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+            self.root = Path(acoustic_root or metadata.get("acoustic_root", self.manifest.parent))
+            self.annotation = metadata.get("fingerprint")
+        else:
+            self.root = Path(acoustic_root or self.manifest.parent)
+            self.annotation = None
+
+        self.rows = [json.loads(line) for line in self.manifest.read_text(encoding="utf-8").split("\n") if line.strip()]
+        if not self.rows:
+            raise ValueError("empty dataset manifest")
+
+        self.lengths = [r["frames"] for r in self.rows]
+        self._cache = {} if cache else None
+        self.voiced_vowels = voiced_vowels
+
+    def __len__(self):
+        return len(self.rows)
+
+    def __getitem__(self, index):
+        if self._cache is not None and index in self._cache:
+            return self._cache[index]
+
+        row, c = self.rows[index], self.config
+        path = (self.root / row["path"]).resolve()
+        stored = torch.load(path, map_location="cpu", weights_only=True)
+        t = row["frames"]
+
+        pitch, trusted = continuous_pitch(stored["prosody"][:, 0], stored["prosody"][:, 1])
+        voiced = stored["prosody"][:, 1]
+
+        if self.voiced_vowels:
+            vowel = torch.repeat_interleave(
+                torch.tensor([tok in FINAL_IDS for tok in row["tokens"]]),
+                torch.tensor(row["durations"])
+            )
+            voiced = torch.maximum(voiced, vowel.to(voiced.dtype))
+
+        speaker_idx = c.speakers.index(row["speaker"]) if row["speaker"] in c.speakers else 0
+
+        item = {
+            "tokens": torch.tensor(row["tokens"], dtype=torch.long),
+            "tones": torch.tensor(row.get("tones", row.get("stress", [0] * len(row["tokens"]))), dtype=torch.long),
+            "durations": torch.tensor(row["durations"], dtype=torch.long),
+            "speaker": speaker_idx,
+            "wave": stored["wave"],
+            "mel": stored["mel"],
+            "prosody": torch.stack((
+                pitch,
+                voiced,
+                (stored["prosody"][:, 2] - c.energy_mean) / c.energy_scale
+            ), dim=-1),
+            "pitch_trusted": trusted,
+        }
+
+        if self._cache is not None:
+            self._cache[index] = item
+        return item
+
+
+def collate(items, device="cpu"):
+    batch = {
+        key: pad_sequence([x[key] for x in items], batch_first=True).to(device)
+        for key in ("tokens", "tones", "durations", "mel", "prosody", "pitch_trusted", "wave")
+    }
+    batch["token_lengths"] = torch.tensor([x["tokens"].numel() for x in items], device=device)
+    batch["frame_lengths"] = torch.tensor([x["mel"].shape[0] for x in items], device=device)
+    batch["speakers"] = torch.tensor([x["speaker"] for x in items], device=device)
+    return batch
+
+
+class BucketSampler:
+    """Random batches of similar length under a frame budget."""
+
+    def __init__(self, lengths, frame_budget, max_batch, seed, pool=256):
+        self.lengths, self.frame_budget, self.max_batch, self.pool = lengths, frame_budget, max_batch, pool
+        self.generator = torch.Generator().manual_seed(seed)
+        self.pending = []
+
+    def next(self):
+        if not self.pending:
+            indices = sorted(
+                torch.randint(len(self.lengths), (self.pool,), generator=self.generator).tolist(),
+                key=lambda i: self.lengths[i]
+            )
+            batches, current = [], []
+            for index in indices:
+                if current and (len(current) == self.max_batch or (len(current) + 1) * self.lengths[index] > self.frame_budget):
+                    batches.append(current)
+                    current = []
+                current.append(index)
+            batches.append(current)
+            self.pending = [batches[i] for i in torch.randperm(len(batches), generator=self.generator).tolist()]
+        return self.pending.pop()
+
+    def state(self):
+        return {"generator": self.generator.get_state(), "pending": [list(b) for b in self.pending]}
+
+    def load_state(self, state):
+        self.generator.set_state(state["generator"].cpu())
+        self.pending = [list(b) for b in state["pending"]]

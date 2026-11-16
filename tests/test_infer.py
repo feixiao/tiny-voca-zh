@@ -1,0 +1,54 @@
+import torch
+from tiny_voca_zh.config import Config
+from tiny_voca_zh.infer import (
+    sentences, finished, split_long_clause, limit_peak, speak, speak_text
+)
+from tiny_voca_zh.model import TinyVocaZh
+
+
+def test_sentences_split():
+    text = "第一句话。第二句话！第三句话？还有一句话"
+    sents = sentences(text)
+    assert len(sents) == 4
+    assert sents[0] == "第一句话。"
+    assert sents[1] == "第二句话！"
+    assert sents[2] == "第三句话？"
+    assert sents[3] == "还有一句话"
+
+
+def test_finished_punctuation():
+    assert finished("你好") == "你好。"
+    assert finished("你好。") == "你好。"
+    assert finished("真的吗？") == "真的吗？"
+    assert finished("太棒了！") == "太棒了！"
+    assert finished("好的，") == "好的，"
+
+
+def test_limit_peak():
+    # Wave under 0.99
+    w1 = torch.tensor([0.2, -0.5, 0.8])
+    assert torch.equal(limit_peak(w1, 0.99), w1)
+
+    # Wave over 0.99
+    w2 = torch.tensor([0.5, -1.5, 0.2])
+    scaled = limit_peak(w2, 0.99)
+    assert scaled.abs().max().item() <= 0.99001
+
+
+def test_speak_single_and_text():
+    cfg = Config()
+    model = TinyVocaZh(cfg).eval()
+
+    # Single utterance
+    wave, phones, details = speak(model, "你好，世界！", voice="F1")
+    assert wave.ndim == 1
+    assert len(wave) > 0
+    assert torch.isfinite(wave).all()
+
+    # Multi-sentence text
+    long_text = "第一句测试。第二句测试！第三句测试？"
+    full_wave, utts = speak_text(model, long_text, voice="M1")
+    assert len(utts) == 3
+    assert full_wave.ndim == 1
+    assert len(full_wave) > len(wave)
+    assert full_wave.abs().max().item() <= 0.99001

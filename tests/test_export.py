@@ -1,0 +1,51 @@
+import json
+from pathlib import Path
+import numpy as np
+import onnxruntime as ort
+import torch
+
+from tiny_voca_zh.config import Config
+from tiny_voca_zh.export import export, metadata
+from tiny_voca_zh.model import TinyVocaZh
+from tiny_voca_zh.text import phonemize
+
+
+def test_onnx_export_and_runtime(tmp_path):
+    cfg = Config()
+    model = TinyVocaZh(cfg).eval()
+    onnx_path = tmp_path / "model.onnx"
+    export(model, onnx_path)
+    assert onnx_path.exists()
+    assert onnx_path.stat().st_size > 1_000_000  # ~21MB
+
+    meta = metadata(model)
+    assert meta["sample_rate"] == 24000
+    assert len(meta["symbols"]) == 78
+    assert "F1" in meta["voices"]
+
+    # Verify with onnxruntime
+    session = ort.InferenceSession(str(onnx_path))
+    p = phonemize("你好，ONNX推理测试！")
+
+    tokens = np.array([p.ids], dtype=np.int64)
+    tones = np.array([p.tones], dtype=np.int64)
+    voice = np.array([0], dtype=np.int64)
+    speed = np.array([1.0], dtype=np.float32)
+    pitch_shift = np.array([0.0], dtype=np.float32)
+    pitch_range = np.array([1.0], dtype=np.float32)
+
+    outputs = session.run(None, {
+        "tokens": tokens,
+        "tones": tones,
+        "voice": voice,
+        "speed": speed,
+        "pitch_shift": pitch_shift,
+        "pitch_range": pitch_range,
+    })
+    audio, durations = outputs
+
+    assert audio.ndim == 2
+    assert audio.shape[0] == 1
+    assert audio.shape[1] > 0
+    assert np.isfinite(audio).all()
+    assert durations.shape == tokens.shape

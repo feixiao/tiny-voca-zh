@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tiny-voca-zh"
+version = "0.1.0"
+description = "超轻量级汉语文本转语音模型 (A 4.5M-parameter Mandarin Chinese Text-to-Speech Model)"
+readme = "README.md"
+authors = [{ name = "tiny-voca-zh team" }]
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.2.0",
+    "numpy>=1.24.0",
+    "soundfile>=0.12.0",
+    "pypinyin>=0.50.0",
+    "jieba>=0.42.0",
+]
+
+[project.optional-dependencies]
+onnx = [
+    "onnx>=1.15.0",
+    "onnxruntime>=1.16.0",
+]
+audio = [
+    "scipy>=1.10.0",
+    "torchaudio>=2.2.0",
+]
+dev = [
+    "pytest>=8.0.0",
+    "onnx>=1.15.0",
+    "onnxruntime>=1.16.0",
+    "scipy>=1.10.0",
+]
+
+[project.scripts]
+tiny-voca-zh-speak = "tiny_voca_zh.infer:main"
+tiny-voca-zh-export = "tiny_voca_zh.export:main"
+tiny-voca-zh-train = "tiny_voca_zh.train:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

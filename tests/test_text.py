@@ -1,0 +1,106 @@
+import pytest
+from tiny_voca_zh.text import phonemize, SYMBOLS, SYMBOL_TO_ID, NothingToPronounce, BOS, EOS
+from tiny_voca_zh.tn import normalize_text, normalize_numbers
+from tiny_voca_zh.g2p import g2p, split_pinyin, apply_tone_sandhi
+
+
+def test_symbols_inventory():
+    assert len(SYMBOLS) == 78
+    assert SYMBOLS[0] == "<pad>"
+    assert SYMBOLS[1] == "<bos>"
+    assert SYMBOLS[2] == "<eos>"
+    assert "b" in SYMBOL_TO_ID
+    assert "a" in SYMBOL_TO_ID
+    assert "," in SYMBOL_TO_ID
+
+
+def test_text_normalization():
+    # Number conversion
+    assert normalize_numbers("今年是2026年") == "今年是二零二六年"
+    assert normalize_numbers("我有100元") == "我有一百元"
+    assert normalize_numbers("完成了80%") == "完成了百分之八十"
+    assert normalize_numbers("3.1415") == "三点一四一五"
+    assert normalize_numbers("电话是13800138000") == "电话是一三八零零一三八零零零"
+    assert normalize_numbers("现在是15:30") == "现在是十五点半"
+
+    # Full text normalization
+    res = normalize_text("你好，世界！2026年欢迎您。")
+    assert "二零二六" in res
+    assert "，" not in res  # converted to half-width
+    assert "," in res
+
+
+def test_pinyin_split():
+    # hao3 -> h, ao, 3
+    init, fin, tone = split_pinyin("hao3")
+    assert init == "h"
+    assert fin == "ao"
+    assert tone == 3
+
+    # ai4 -> "", ai, 4
+    init, fin, tone = split_pinyin("ai4")
+    assert init == ""
+    assert fin == "ai"
+    assert tone == 4
+
+    # ju2 -> j, v, 2
+    init, fin, tone = split_pinyin("ju2")
+    assert init == "j"
+    assert fin == "v"
+    assert tone == 2
+
+    # yue4 -> y, ve, 4
+    init, fin, tone = split_pinyin("yue4")
+    assert init == "y"
+    assert fin == "ve"
+    assert tone == 4
+
+
+def test_tone_sandhi():
+    # 3-3 sandhi: 你好 (3, 3) -> (2, 3)
+    p = g2p("你好")
+    # n (2), i (2), h (3), ao (3)
+    assert p[0] == ("n", 2)
+    assert p[1] == ("i", 2)
+    assert p[2] == ("h", 3)
+    assert p[3] == ("ao", 3)
+
+    # 一 sandhi
+    # 一个 -> yí gè (tone 2 before tone 4)
+    p_yige = g2p("一个")
+    assert p_yige[0] == ("y", 2)
+    assert p_yige[1] == ("i", 2)
+
+    # 一天 -> yì tiān (tone 4 before tone 1)
+    p_yitian = g2p("一天")
+    assert p_yitian[0] == ("y", 4)
+    assert p_yitian[1] == ("i", 4)
+
+    # 不 sandhi
+    # 不是 -> bú shì (tone 2 before tone 4)
+    p_bushi = g2p("不是")
+    assert p_bushi[0] == ("b", 2)
+    assert p_bushi[1] == ("u", 2)
+
+    # 不好 -> bù hǎo (tone 4 before tone 3)
+    p_buhao = g2p("不好")
+    assert p_buhao[0] == ("b", 4)
+    assert p_buhao[1] == ("u", 4)
+
+
+def test_phonemize():
+    p = phonemize("你好，中国！")
+    assert p.tokens[0] == BOS
+    assert p.tokens[-1] == EOS
+    assert len(p.ids) == len(p.tokens)
+    assert len(p.tones) == len(p.tokens)
+    assert len(p) == len(p.tokens)
+    assert p.stress == p.tones
+
+
+def test_nothing_to_pronounce():
+    with pytest.raises(NothingToPronounce):
+        phonemize("   ")
+
+    with pytest.raises(NothingToPronounce):
+        phonemize("??? !!! ...")
