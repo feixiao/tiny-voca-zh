@@ -4,7 +4,7 @@
 
 它仅有 **4.5M 参数**（~18 MB 权重文件），不需要任何重型神经声码器（如 HiFi-GAN），在普通 CPU 上可达到 **>70倍实时率**，并原生支持在浏览器中借助 WebAssembly/ONNX 纯客户端完全离线运行。
 
-[模型架构文档 (docs/model.md)](docs/model.md) · [参考原项目 (tiny-voca)](https://github.com/n4ze3m/tiny-voca)
+[模型架构文档 (docs/model.md)](docs/model.md) · [Qwen-TTS 训练复现手册 (docs/training_recipe.md)](docs/training_recipe.md) · [参考原项目 (tiny-voca)](https://github.com/n4ze3m/tiny-voca)
 
 ---
 
