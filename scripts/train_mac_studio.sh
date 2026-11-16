@@ -10,11 +10,35 @@ export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.0
 export OMP_NUM_THREADS=$(sysctl -n hw.ncpu)
 export PYTHONUNBUFFERED=1
 
+COUNT=1000
+STEPS=2000
+GAN_START=500
+
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --count)
+      COUNT="$2"
+      shift 2
+      ;;
+    --steps)
+      STEPS="$2"
+      shift 2
+      ;;
+    --gan-start)
+      GAN_START="$2"
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+
 WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$WORKSPACE_ROOT"
 
 DATA_DIR="$WORKSPACE_ROOT/data"
-SCRIPTS_FILE="$DATA_DIR/corpus_zh_16k.jsonl"
+SCRIPTS_FILE="$DATA_DIR/corpus_zh_${COUNT}.jsonl"
 DATASET_DIR="$DATA_DIR/qwen_synthetic_dataset"
 FEATURES_DIR="$DATA_DIR/features"
 ANNOTATIONS_DIR="$DATA_DIR/annotations"
@@ -32,19 +56,20 @@ echo "======================================================================"
 echo " Starting tiny-voca-zh Training Pipeline on Apple Silicon Mac Studio"
 echo " Hardware: $(sysctl -n machdep.cpu.brand_string) | $(sysctl -n hw.ncpu) CPU Cores"
 echo " Memory:   $(($(sysctl -n hw.memsize) / 1024 / 1024 / 1024)) GB Unified Memory"
+echo " Sentences: $COUNT | Training Steps: $STEPS (GAN start: $GAN_START)"
 echo " Workspace: $WORKSPACE_ROOT"
 echo "======================================================================"
 
 mkdir -p "$DATA_DIR" "$RUNS_DIR" "$EXPORTS_DIR"
 
 # ------------------------------------------------------------------------------
-# Stage 1: Build Chinese Text Corpus (16,000 sentences)
+# Stage 1: Build Chinese Text Corpus
 # ------------------------------------------------------------------------------
 if [ ! -f "$SCRIPTS_FILE" ]; then
     echo ""
-    echo "[Stage 1/5] Generating 16,000 Chinese sentences corpus..."
+    echo "[Stage 1/5] Generating $COUNT Chinese sentences corpus..."
     $PYTHON scripts/build_text_zh.py \
-        --count 16000 \
+        --count "$COUNT" \
         --output "$SCRIPTS_FILE"
     echo "[Stage 1/5] Done -> $SCRIPTS_FILE"
 else
@@ -105,30 +130,29 @@ fi
 # ------------------------------------------------------------------------------
 echo ""
 echo "[Stage 5/5] Launching Two-Phase GAN Training on Apple Silicon GPU (mps)..."
-echo "  - Total Steps: 104,000"
-echo "  - Phase 1 (0 ~ 8,000): Spectral & Acoustic Warmup"
-echo "  - Phase 2 (8,000 ~ 104,000): Multi-Period & Spectrogram GAN Discriminators"
+echo "  - Total Steps: $STEPS"
+echo "  - Phase 1 (0 ~ $GAN_START): Spectral & Acoustic Warmup"
+echo "  - Phase 2 ($GAN_START ~ $STEPS): Multi-Period & Spectrogram GAN Discriminators"
 echo "  - Frame Budget: 2400 frames/batch"
-echo "  - Checkpoint Interval: every 5000 steps"
 echo "----------------------------------------------------------------------"
 
 $PYTHON -m tiny_voca_zh.train \
     --train "$TRAIN_JSONL" \
     --output "$RUNS_DIR" \
     --device "mps" \
-    --steps 104000 \
+    --steps "$STEPS" \
     --lr 2e-4 \
-    --warmup 1000 \
-    --half-life 50000 \
-    --gan-start 8000 \
+    --warmup 200 \
+    --half-life 20000 \
+    --gan-start "$GAN_START" \
     --gan-ratio 0.7 \
-    --teacher-hold 10000 \
-    --teacher-ramp 50000 \
+    --teacher-hold 500 \
+    --teacher-ramp 2000 \
     --teacher-final 0.0 \
     --frame-budget 2400 \
     --max-batch 32 \
-    --save-every 5000 \
-    --log-every 50
+    --save-every 500 \
+    --log-every 20
 
 # ------------------------------------------------------------------------------
 # Export Trained Weights to PyTorch & ONNX
