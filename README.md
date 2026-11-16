@@ -40,10 +40,10 @@ pip install -e ".[dev]"
 ## 命令行使用 (CLI Usage)
 
 ```bash
-# 直接合成汉语语音
+# 直接合成汉语语音（已默认自动加载 weights/tiny-voca-zh.pt 已训练权重）
 tiny-voca-zh-speak \
   --text "你好！这是 tiny-voca-zh 汉语超轻量级语音合成系统。" \
-  --voice F1 \
+  --voice F2 \
   --output hello.wav
 ```
 
@@ -52,12 +52,12 @@ tiny-voca-zh-speak \
 | 参数 | 默认值 | 作用说明 |
 |---|---|---|
 | `--text` | | 需要朗读的汉字文本 |
-| `--voice` | `F1` | 发音人：`F1`、`M1`、`F2`、`M2` |
+| `--voice` | `F2` | 发音人：`F2` (女声)、`M2` (男声) |
 | `--speed` | `1.0` | 语速调节（0.5 为慢速，1.5 为快速） |
 | `--pitch-shift` | `0.0` | 基频升降调（对数 F0 偏移） |
 | `--pitch-range` | `1.0` | 声调起伏范围（缩放声调抑扬顿挫） |
 | `--output` | `output.wav` | 输出音频文件路径（24 kHz WAV） |
-| `--checkpoint` | | 加载自定义 `.pt` 训练权重（若未提供则使用架构快速体验） |
+| `--checkpoint` | `weights/tiny-voca-zh.pt` | 加载自定义 `.pt` 训练权重 |
 
 ---
 
