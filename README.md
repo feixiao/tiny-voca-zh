@@ -4,7 +4,7 @@
 
 它仅有 **4.5M 参数**（~18 MB 权重文件），不需要任何重型神经声码器（如 HiFi-GAN），在普通 CPU 上可达到 **>70倍实时率**，并原生支持在浏览器中借助 WebAssembly/ONNX 纯客户端完全离线运行。
 
-[模型架构文档 (docs/model.md)](docs/model.md) · [Qwen-TTS 训练复现手册 (docs/training_recipe.md)](docs/training_recipe.md) · [参考原项目 (tiny-voca)](https://github.com/n4ze3m/tiny-voca)
+[Mac Studio 专属训练指南 (docs/mac_studio_training_guide.md)](docs/mac_studio_training_guide.md) · [Qwen-TTS 蒸馏复现手册 (docs/training_recipe.md)](docs/training_recipe.md) · [模型架构文档 (docs/model.md)](docs/model.md) · [参考原项目 (tiny-voca)](https://github.com/n4ze3m/tiny-voca)
 
 ---
 
@@ -118,26 +118,50 @@ python3 -m http.server -d public 8080
 
 ## 模型训练与流程 (Training Pipeline)
 
+详细训练手册请阅读：
+- **Mac Studio 专属指南**：[docs/mac_studio_training_guide.md](docs/mac_studio_training_guide.md)
+- **Qwen-TTS 教师蒸馏手册**：[docs/training_recipe.md](docs/training_recipe.md)
+
+### 1. Mac Studio 一键全自动训练流水线
+针对 Apple Silicon（M4 Max / M3 / M2 Max / Ultra），我们提供了全自动化执行脚本：
+
 ```bash
-# 1. 提取音频特征（波形、Mel谱、F0基频与能量）
-python -m tiny_voca_zh.prepare \
-  --inputs /path/to/wav_folder \
-  --output features \
-  --speaker F1
+chmod +x scripts/train_mac_studio.sh
+./scripts/train_mac_studio.sh
+```
 
-# 2. 生成拼音与音素对齐标注
-python -m tiny_voca_zh.annotate \
-  --features features \
-  --transcripts transcripts.jsonl \
-  --output annotations \
-  --split train
+该脚本将依次自动执行：
+1. 生成 16,000 句多领域中文训练语料（约 18 小时语音等效）。
+2. 调用 Qwen3-TTS 教师模型合成 24kHz 单声道纯净音频并做 ASR 质检与 0.95 峰值归一。
+3. 提取 80 通道 Mel 谱、pyin 连续基频 F0 与能量曲线。
+4. 运行汉语声韵母 G2P 与时长对齐生成 `train.jsonl`。
+5. 在 Apple Silicon GPU (`mps`) 上启动 104,000 步两阶段对抗训练。
+6. 自动导出精简 18MB PyTorch 权重与 21MB 生产级 `model.onnx`。
 
-# 3. 启动端到端对抗训练
+### 2. 手动逐步执行流程
+
+```bash
+# 1. 生成 16,000 句训练语料
+python scripts/build_text_zh.py --count 16000 --output data/corpus_zh.jsonl
+
+# 2. Qwen-TTS 教师蒸馏（两套音色，CER ≤ 10% 筛选）
+python scripts/generate_audio_qwen.py --scripts data/corpus_zh.jsonl --root data/qwen_synthetic_dataset --device mps
+
+# 3. 提取声学特征（波形、Mel谱、F0基频与能量）
+python -m tiny_voca_zh.prepare --inputs data/qwen_synthetic_dataset/audio --output data/features
+
+# 4. 生成拼音与音素帧时长对齐标注
+python -m tiny_voca_zh.annotate --features data/features --transcripts data/qwen_synthetic_dataset/manifest.jsonl --output data/annotations --split train
+
+# 5. 启动端到端对抗训练 (Mac Studio mps)
 python -m tiny_voca_zh.train \
-  --train annotations/train.jsonl \
-  --output runs/my_mandarin_voice \
-  --steps 100000 \
-  --gan-start 8000
+  --train data/annotations/train.jsonl \
+  --output runs/m4max_zh_v1 \
+  --device mps \
+  --steps 104000 \
+  --gan-start 8000 \
+  --gan-ratio 0.7 \
+  --teacher-final 0.0
 ```
 
 ---
