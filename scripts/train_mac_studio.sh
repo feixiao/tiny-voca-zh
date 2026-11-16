@@ -13,6 +13,8 @@ export PYTHONUNBUFFERED=1
 COUNT=1000
 STEPS=2000
 GAN_START=500
+RESUME_CKPT=""
+OUTPUT_DIR=""
 
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -26,6 +28,14 @@ while [[ $# -gt 0 ]]; do
       ;;
     --gan-start)
       GAN_START="$2"
+      shift 2
+      ;;
+    --resume)
+      RESUME_CKPT="$2"
+      shift 2
+      ;;
+    --output)
+      OUTPUT_DIR="$2"
       shift 2
       ;;
     *)
@@ -42,7 +52,13 @@ SCRIPTS_FILE="$DATA_DIR/corpus_zh_${COUNT}.jsonl"
 DATASET_DIR="$DATA_DIR/qwen_synthetic_dataset"
 FEATURES_DIR="$DATA_DIR/features"
 ANNOTATIONS_DIR="$DATA_DIR/annotations"
-RUNS_DIR="$WORKSPACE_ROOT/runs/m4max_zh_v1"
+if [ -n "$OUTPUT_DIR" ]; then
+    RUNS_DIR="$OUTPUT_DIR"
+elif [ -n "$RESUME_CKPT" ]; then
+    RUNS_DIR="$WORKSPACE_ROOT/runs/m4max_zh_finetune"
+else
+    RUNS_DIR="$WORKSPACE_ROOT/runs/m4max_zh_v1"
+fi
 EXPORTS_DIR="$WORKSPACE_ROOT/weights"
 
 PYTHON=".venv/bin/python"
@@ -136,6 +152,11 @@ echo "  - Phase 2 ($GAN_START ~ $STEPS): Multi-Period & Spectrogram GAN Discrimi
 echo "  - Frame Budget: 2400 frames/batch"
 echo "----------------------------------------------------------------------"
 
+EXTRA_ARGS=()
+if [ -n "$RESUME_CKPT" ]; then
+    EXTRA_ARGS+=(--resume "$RESUME_CKPT" --fine-tune)
+fi
+
 $PYTHON -m tiny_voca_zh.train \
     --train "$TRAIN_JSONL" \
     --output "$RUNS_DIR" \
@@ -151,8 +172,9 @@ $PYTHON -m tiny_voca_zh.train \
     --teacher-final 0.0 \
     --frame-budget 2400 \
     --max-batch 32 \
-    --save-every 500 \
-    --log-every 20
+    --save-every 200 \
+    --log-every 20 \
+    "${EXTRA_ARGS[@]}"
 
 # ------------------------------------------------------------------------------
 # Export Trained Weights to PyTorch & ONNX

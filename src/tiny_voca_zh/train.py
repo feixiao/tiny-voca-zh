@@ -157,6 +157,8 @@ def main():
     parser.add_argument("--log-every", type=int, default=50, help="Log metrics interval")
     parser.add_argument("--save-every", type=int, default=5000, help="Checkpoint interval")
     parser.add_argument("--device", type=str, default="auto", help="Device: cuda, mps, cpu, or auto")
+    parser.add_argument("--resume", type=Path, default=None, help="Path to checkpoint to resume or fine-tune from")
+    parser.add_argument("--fine-tune", action="store_true", help="Reset step counter to 1 for fine-tuning")
     parser.add_argument("--seed", type=int, default=20261116)
     args = parser.parse_args()
 
@@ -193,6 +195,18 @@ def main():
     system = TrainingSystem(cfg).to(device)
     critics = Discriminators().to(device)
 
+    start_step = 1
+    if args.resume and args.resume.exists():
+        print(f"[INFO] Loading checkpoint from {args.resume}")
+        ckpt = torch.load(args.resume, map_location="cpu")
+        missing, unexpected = system.model.load_state_dict(ckpt["model"], strict=False)
+        print(f"[INFO] Checkpoint loaded. Missing keys: {len(missing)}, Unexpected keys: {len(unexpected)}")
+        if not args.fine_tune:
+            start_step = ckpt.get("step", 0) + 1
+            print(f"[INFO] Resuming training from step {start_step}")
+        else:
+            print(f"[INFO] Fine-tuning from pretrained checkpoint weights starting at step 1")
+
     optimizer = torch.optim.AdamW(system.parameters(), lr=args.lr, betas=(0.8, 0.99), eps=1e-8, weight_decay=1e-2)
     critic_optimizer = torch.optim.AdamW(critics.parameters(), lr=args.lr, betas=(0.8, 0.99), eps=1e-8, weight_decay=1e-2)
 
@@ -201,8 +215,8 @@ def main():
     rolling_terms = defaultdict(float)
     rolling_count = 0
 
-    print(f"Beginning training loop...")
-    for step in range(1, args.steps + 1):
+    print(f"Beginning training loop from step {start_step} to {args.steps}...")
+    for step in range(start_step, args.steps + 1):
         step_lr = learning_rate(step, base=args.lr, warmup=args.warmup, half_life=args.half_life)
         for pg in optimizer.param_groups:
             pg["lr"] = step_lr
