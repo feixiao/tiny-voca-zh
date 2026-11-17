@@ -10,6 +10,7 @@ export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.0
 export OMP_NUM_THREADS=$(sysctl -n hw.ncpu)
 export PYTHONUNBUFFERED=1
 
+# Default smoke-run configuration. Pass explicit options for a full training run.
 COUNT=1000
 STEPS=2000
 GAN_START=500
@@ -195,7 +196,7 @@ echo "[SUCCESS] ONNX model exported to $ONNX_EXPORT"
 echo "Testing synthesis on Mac Studio..."
 $PYTHON -m tiny_voca_zh.infer \
     --checkpoint "$LATEST_CKPT" \
-    --voice "F2" \
+    --voice "F1" \
     --text "你好！这是在苹果 Mac Studio 上从零训练完成的中文 tiny-voca。" \
     --output "$WORKSPACE_ROOT/output_mac_studio.wav"
 

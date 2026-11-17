@@ -1,144 +1,162 @@
-# tiny-voca-zh: Apple Silicon Mac Studio 完整训练方案
+# tiny-voca-zh：Apple Silicon Mac Studio 训练基线指南
 
-本方案专为 **Apple Silicon Mac Studio**（搭载 M4 Max / M2 / M1 Ultra 芯片与统一内存）定制，完整复现 `tiny-voca` 的蒸馏训练管线。
+本文档描述仓库当前可执行的 Mac 训练流程、默认行为和已知限制。它不是已验证的音质保证；发布模型前仍需执行独立验证与人工试听。
 
----
+## 适用范围与前置条件
 
-## 硬件与环境配置要求
+- Apple Silicon Mac（`arm64`）且 PyTorch 可用 MPS；Mac Studio 只是推荐硬件，不是流程的前提。
+- 使用 Python 3.10+，并在仓库根目录创建 `.venv`。`scripts/train_mac_studio.sh` 固定调用 `.venv/bin/python`。
+- 基础与导出依赖：`uv pip install -e ".[dev]"`。
+- 教师数据流程还直接导入 `qwen_tts`、`faster_whisper`、`librosa`、`scipy` 和 `zhconv`。当前项目元数据未声明这些依赖，需单独安装；`qwen_tts` 还会下载 `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice`，因此首次运行需要网络、模型访问权限与足够缓存空间。
 
-- **操作系统**：macOS Sequoia / Sonoma (arm64)
-- **处理器**：Apple M4 Max / M3 / M2 Max / Ultra（实测 16 核 CPU + 40 核 GPU，128 GB 统一内存）
-- **加速后端**：Apple Metal Performance Shaders (`mps`)
-- **关键环境变量**：
-  ```bash
-  export PYTORCH_ENABLE_MPS_FALLBACK=1
-  export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.0
-  export OMP_NUM_THREADS=$(sysctl -n hw.ncpu)
-  ```
+```bash
+uv pip install qwen-tts faster-whisper librosa scipy zhconv
+.venv/bin/python -c 'import qwen_tts, faster_whisper, librosa, scipy, zhconv; print("training dependencies ready")'
+```
 
----
+为 MPS 设置如下变量：
 
-## 架构概览与训练管线
+```bash
+export PYTORCH_ENABLE_MPS_FALLBACK=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.0
+export OMP_NUM_THREADS="$(sysctl -n hw.ncpu)"
+```
+
+`PYTORCH_ENABLE_MPS_FALLBACK=1` 允许不支持的算子回退到 CPU，因此 `--device mps` 不代表所有算子都在 GPU 上执行。`PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.0` 会移除 MPS 内存水位保护；内存压力或系统不稳定时，先移除该设置或降低 `--frame-budget` / `--max-batch`。
+
+## 当前训练管线
 
 ```mermaid
-flowchart TD
-    A["1. 语料构建<br/>16,000 条中文文本 (18小时)"] --> B["2. 教师蒸馏 (Qwen-TTS)<br/>生成 24kHz 单声道音频"]
-    B --> C["3. 质检过滤<br/>CER ≤ 10% 筛选 + 0.95 归一化"]
-    C --> D["4. 声学特征提取 (prepare.py)<br/>80-Mel / Pyin F0 / Voicing / Energy"]
-    D --> E["5. 声韵母与时长打标 (annotate.py)<br/>G2P + 强制对齐生成 train.jsonl"]
-    E --> F["6. 两阶段对抗训练 (train.py)<br/>0~8k 步: 频谱预热<br/>8k~104k 步: MPD + MRD GAN"]
-    F --> G["7. 权重与 ONNX 导出 (export.py)<br/>生成 18MB .pt 和 21MB model.onnx"]
+flowchart LR
+    A[生成带固定 split 的中文文本] --> B[Qwen3-TTS 生成 F1/M1 音频]
+    B --> C[ASR 与声学校验]
+    C --> D[特征提取]
+    D --> E[基于 Whisper 时间戳的时长标注]
+    E --> F[两阶段 GAN 训练]
+    F --> G[PyTorch / ONNX 导出与 F1/M1 试听]
 ```
 
----
+当前生成器会为每条源文本分别生成 `F1` 与 `M1`，所以 16,000 条文本对应最多 32,000 个候选音频。有效时长取决于实际接受的条目，不能仅由文本条数推断；应以 `manifest.jsonl` 中的 `duration` 汇总结果为准。
 
-## 五大执行阶段详解
+## 逐步训练
 
-### 第一阶段：构建高质量中文训练文本语料
-目标：生成涵盖日常会话、数字货币、时间日期、多音字及唐诗等典型场景的 16,000 条文本（约 18 小时语音等效长度）。
+### 1. 生成文本
+
+文本生成器以固定 seed 创建 train/validation/test 标签（90% / 5% / 5%）：
 
 ```bash
-python scripts/build_text_zh.py \
-    --count 16000 \
-    --output data/corpus_zh_16k.jsonl
+.venv/bin/python scripts/build_text_zh.py \
+  --count 16000 \
+  --seed 20261116 \
+  --output data/corpus_zh_16k.jsonl
 ```
 
-### 第二阶段：Qwen-TTS 教师模型合成与质检
-利用阿里通义开源的 **Qwen3-TTS**（默认 `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice`）定制两套标准中文播音音色：
-- **`F1`**：温和清晰、节奏平稳的标准普通话女声播音员（对应 custom voice "serena"）。
-- **`M1`**：浑厚稳重、吐字饱满的标准普通话男声播音员（对应 custom voice "uncle_fu"）。
-使用内置的 Faster-Whisper ASR 计算字错率（Character Error Rate, CER ≤ 10%），剔除幻觉音频，并做 0.95 峰值归一化：
+### 2. 生成教师音频并质检
+
+当前实现使用 Qwen3-TTS CustomVoice 的内置 speaker `serena`（`F1`）和 `uncle_fu`（`M1`），并非从参考音频训练新的音色。生成器以 Faster-Whisper `base` 重转录；默认 CER 阈值为 **8%**，峰值归一化为 `0.95`。
 
 ```bash
-python scripts/generate_audio_qwen.py \
-    --scripts data/corpus_zh_16k.jsonl \
-    --root data/qwen_synthetic_dataset \
-    --device mps
+.venv/bin/python scripts/generate_audio_qwen.py \
+  --scripts data/corpus_zh_16k.jsonl \
+  --root data/qwen_synthetic_dataset \
+  --device mps \
+  --cer-threshold 0.08
 ```
-> **断点续传支持**：脚本内置 SQLite 任务跟踪，即使中断也可随时重新运行继续生成。
 
-### 第三阶段：提取声学特征（80-Mel、F0、能量）
-计算全量波形特征，生成 `features.jsonl`：
-- **采样率**：24,000 Hz 单声道
-- **梅尔谱**：80 通道 Slaney 刻度对数梅尔谱（Hop = 256，FFT = 1024）
-- **基频 F0 与清浊音**：`librosa.pyin` 高精度基频检测与清浊音连续化插值
+SQLite 状态库支持中断后重跑。Faster-Whisper 不可用时，当前实现会拒绝未完成 ASR 筛查的音频；不要将这种结果当作已质检数据集。开始下一阶段前，检查 `manifest.jsonl` 具有有效条目且没有未筛查条目。
+
+### 3. 提取声学特征
+
+输出包含 24 kHz 单声道波形、80 维 Slaney log-Mel（hop 256、FFT 1024）、能量和 F0/voicing：
 
 ```bash
-python -m tiny_voca_zh.prepare \
-    --inputs data/qwen_synthetic_dataset/audio \
-    --output data/features
+.venv/bin/python -m tiny_voca_zh.prepare \
+  --inputs data/qwen_synthetic_dataset/audio \
+  --output data/features
 ```
 
-### 第四阶段：中文声韵母与时长对齐打标
-将文本转为拼音、处理三声变调与轻声规律，并对齐每个音素对应的确切帧数：
+安装 `librosa` 时，F0 来自 `librosa.pyin`；导入或运行失败时，代码会退化为基于能量的 F0 代理。后者不应作为完整训练的特征质量基线。
+
+### 4. 声韵母与时长标注
 
 ```bash
-python -m tiny_voca_zh.annotate \
-    --features data/features \
-    --transcripts data/qwen_synthetic_dataset/manifest.jsonl \
-    --output data/annotations \
-    --split train
+.venv/bin/python -m tiny_voca_zh.annotate \
+  --features data/features \
+  --transcripts data/qwen_synthetic_dataset/manifest.jsonl \
+  --output data/annotations \
+  --split train \
+  --strict-qc
 ```
 
-### 第五阶段：在 Mac Studio (MPS) 上执行两阶段 GAN 训练
+这里的时长来自 Faster-Whisper 词级时间戳和启发式声韵母分配；它不是已验证的音素级 CTC 强制对齐。缺少 Faster-Whisper 时会退化为权重分配。应检查 `train.rejected.jsonl`，并在对齐质量探针不达标时停止训练。
 
-得益于 Mac Studio 的 M4 Max 强悍算力与统一内存架构，训练在 `mps` 上执行：
+当前生成与标注命令不会把文本的 `validation` / `test` 标签传递成独立 annotation 文件。因此下面的命令只能训练基线，不能证明泛化质量。完成数据切分传递前，不应根据训练损失或单次试听发布模型。
+
+### 5. 两阶段 GAN 训练
+
+以下是完整训练配方。第 0–8,000 步使用频谱与声学回归损失；之后引入 MPD（周期 2、3、5、7、11）与 MRD 对抗损失。对抗训练旨在改善高频细节，实际音质必须由独立指标与试听验证。
 
 ```bash
-python -m tiny_voca_zh.train \
-    --train data/annotations/train.jsonl \
-    --output runs/m4max_zh_v1 \
-    --device mps \
-    --steps 104000 \
-    --lr 2e-4 \
-    --warmup 1000 \
-    --half-life 50000 \
-    --gan-start 8000 \
-    --gan-ratio 0.7 \
-    --teacher-hold 10000 \
-    --teacher-ramp 50000 \
-    --teacher-final 0.0 \
-    --frame-budget 2400 \
-    --max-batch 32 \
-    --save-every 5000 \
-    --log-every 50
+.venv/bin/python -m tiny_voca_zh.train \
+  --train data/annotations/train.jsonl \
+  --output runs/m4max_zh_v1 \
+  --device mps \
+  --steps 104000 \
+  --lr 2e-4 \
+  --warmup 1000 \
+  --half-life 50000 \
+  --gan-start 8000 \
+  --gan-ratio 0.7 \
+  --teacher-hold 10000 \
+  --teacher-ramp 50000 \
+  --teacher-final 0.0 \
+  --frame-budget 2400 \
+  --max-batch 32 \
+  --save-every 5000 \
+  --log-every 50
 ```
 
-#### 两阶段训练损失机制
-1. **阶段 1：0 ~ 8,000 步（频谱预热）**
-   - 损失项：多分辨率 STFT 损失 + Mel 距离损失 + 时长、基频、能量 L1 回归损失。
-   - 目标：让 4.5M Transformer 骨干与倒谱生成头建立基础的人声共振峰，使谐波脉冲激励与声道响应初步贴合。
-2. **阶段 2：8,000 ~ 104,000 步（对抗训练）**
-   - 引入 5 个多周期判别器（MPD，周期 2, 3, 5, 7, 11）与 3 个多分辨率频域判别器（MRD）。
-   - 逐步退火 Teacher Forcing 概率至 0，彻底消除机械嗡嗡声与金属混响。
+训练器支持 `--validation`。在独立 validation annotation 流程就绪后，必须传入该参数，并按固定黄金文本的 CER、时长异常率与人工试听选择 checkpoint，而不是只按训练损失选择。
 
----
+## 自动化脚本：冒烟运行与完整运行
 
-## 一键自动化执行
-
-我们已经为您编写了开箱即用的一键训练脚本：
+`scripts/train_mac_studio.sh` 默认运行 **1,000 条文本、2,000 步、GAN 从第 500 步开始**，用途是检查本机依赖和端到端连通性：
 
 ```bash
 chmod +x scripts/train_mac_studio.sh
 ./scripts/train_mac_studio.sh
 ```
 
----
+要运行与上文一致的完整配方，显式传参：
+
+```bash
+./scripts/train_mac_studio.sh \
+  --count 16000 \
+  --steps 104000 \
+  --gan-start 8000 \
+  --output runs/m4max_zh_v1
+```
 
 ## 导出与推理检验
 
-训练完成后，执行导出命令：
 ```bash
-python -m tiny_voca_zh.export \
-    --checkpoint runs/m4max_zh_v1/checkpoint_latest.pt \
-    --output weights/tiny_voca_zh.onnx
+.venv/bin/python -m tiny_voca_zh.export \
+  --checkpoint runs/m4max_zh_v1/checkpoint_latest.pt \
+  --output weights/tiny_voca_zh.onnx
+
+.venv/bin/python -m tiny_voca_zh.infer \
+  --checkpoint runs/m4max_zh_v1/checkpoint_latest.pt \
+  --voice F1 \
+  --text "你好！这是在苹果 Mac Studio 上从零训练完成的中文 tiny-voca。" \
+  --output test_mac_studio.wav
 ```
 
-使用生成的模型进行试听合成：
-```bash
-python -m tiny_voca_zh.infer \
-    --checkpoint runs/m4max_zh_v1/checkpoint_latest.pt \
-    --voice F2 \
-    --text "你好！这是在苹果 Mac Studio 上从零训练完成的中文 tiny-voca。" \
-    --output test_mac_studio.wav
-```
+当前发布接口只支持已训练的 `F1` 与 `M1`；`F2/M2` 为保留名称，推理会显式报错。
+
+## 最低验收清单
+
+- `manifest.jsonl` 中的样本均通过 ASR 与声学校验，且 F1/M1 数量与时长平衡。
+- `features.jsonl` 和 `train.jsonl` 均存在；`train.rejected.jsonl` 已人工抽查。
+- 训练跨过 `--gan-start`，并能从所选 checkpoint 用 F1 和 M1 生成无截断音频。
+- ONNX 可导出并在目标运行时加载。
+- 产物发布前补齐独立 validation/test 流程，以及固定文本的 CER 和人工听测记录。
