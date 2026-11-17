@@ -138,6 +138,45 @@ def export_model(model, path, step, annotation=None):
     }, path)
 
 
+VALIDATION_SENTENCES = (
+    ("F1", "你好，欢迎使用汉语超轻量级语音合成系统。"),
+    ("M1", "今天天气真好，我们一起去公园散步吧。"),
+)
+
+
+@torch.no_grad()
+def evaluate_validation(system, val_dataset, device, max_batches=20):
+    system.eval()
+    sampler = BucketSampler(val_dataset.lengths, frame_budget=1200, max_batch=16, seed=42)
+    val_terms = defaultdict(float)
+    count = 0
+    total_batches = min(max_batches, max(1, len(val_dataset) // 8))
+    for _ in range(total_batches):
+        indices = sampler.next()
+        batch = collate([val_dataset[i] for i in indices], device=device)
+        loss, terms, _ = system.objective(batch, teacher_probability=0.0)
+        for k, v in terms.items():
+            if isinstance(v, torch.Tensor):
+                val_terms[k] += v.item()
+            elif isinstance(v, (int, float)):
+                val_terms[k] += float(v)
+        count += 1
+    system.train()
+    return {k: v / max(1, count) for k, v in val_terms.items()}
+
+
+def generate_listening_samples(model, output_dir, step):
+    samples_dir = Path(output_dir) / "samples"
+    samples_dir.mkdir(parents=True, exist_ok=True)
+    from .infer import speak
+    import soundfile as sf
+    for voice, text in VALIDATION_SENTENCES:
+        try:
+            wave, _, _ = speak(model, text, voice=voice)
+            sample_path = samples_dir / f"step_{step:06d}_{voice}.wav"
+            sf.write(str(sample_path), wave.numpy(), model.config.sample_rate)
+        except Exception as e:
+            print(f"[WARNING] Listening sample generation failed for {voice}: {e}")
 def main():
     parser = argparse.ArgumentParser(description="Train tiny-voca-zh")
     parser.add_argument("--train", type=Path, required=True, help="Path to train.jsonl annotations")
@@ -156,6 +195,7 @@ def main():
     parser.add_argument("--max-batch", type=int, default=32, help="Max utterances per batch")
     parser.add_argument("--log-every", type=int, default=50, help="Log metrics interval")
     parser.add_argument("--save-every", type=int, default=5000, help="Checkpoint interval")
+    parser.add_argument("--eval-every", type=int, default=1000, help="Validation eval and sample interval")
     parser.add_argument("--device", type=str, default="auto", help="Device: cuda, mps, cpu, or auto")
     parser.add_argument("--resume", type=Path, default=None, help="Path to checkpoint to resume or fine-tune from")
     parser.add_argument("--fine-tune", action="store_true", help="Reset step counter to 1 for fine-tuning")
@@ -199,8 +239,19 @@ def main():
     if args.resume and args.resume.exists():
         print(f"[INFO] Loading checkpoint from {args.resume}")
         ckpt = torch.load(args.resume, map_location="cpu")
-        missing, unexpected = system.model.load_state_dict(ckpt["model"], strict=False)
-        print(f"[INFO] Checkpoint loaded. Missing keys: {len(missing)}, Unexpected keys: {len(unexpected)}")
+        pretrained_dict = ckpt.get("model", ckpt)
+        model_dict = system.model.state_dict()
+        filtered = {}
+        skipped = []
+        for k, v in pretrained_dict.items():
+            if k in model_dict and model_dict[k].shape == v.shape:
+                filtered[k] = v
+            else:
+                skipped.append(k)
+        if skipped:
+            print(f"[INFO] Skipping {len(skipped)} shape-mismatched layers for fresh initialization: {skipped}")
+        missing, unexpected = system.model.load_state_dict(filtered, strict=False)
+        print(f"[INFO] Checkpoint loaded. Preserved {len(filtered)} layers ({sum(p.numel() for p in filtered.values())} params). Missing keys: {len(missing)}")
         if not args.fine_tune:
             start_step = ckpt.get("step", 0) + 1
             print(f"[INFO] Resuming training from step {start_step}")
@@ -214,7 +265,8 @@ def main():
     start_time = time.time()
     rolling_terms = defaultdict(float)
     rolling_count = 0
-
+    best_val_loss = float("inf")
+    val_log_path = args.output / "val_log.jsonl"
     print(f"Beginning training loop from step {start_step} to {args.steps}...")
     for step in range(start_step, args.steps + 1):
         step_lr = learning_rate(step, base=args.lr, warmup=args.warmup, half_life=args.half_life)
@@ -300,6 +352,29 @@ def main():
             rolling_terms.clear()
             rolling_count = 0
 
+        # Periodic validation & listening samples
+        if (val_dataset is not None or step % args.save_every == 0) and (step % args.eval_every == 0 or step == args.steps):
+            if val_dataset is not None:
+                val_metrics = evaluate_validation(system, val_dataset, device)
+                val_msg = (
+                    f"[Val @ Step {step:6d}] Loss {val_metrics.get('base_loss', 0.0):.4f} | "
+                    f"Mel {val_metrics.get('mel', 0.0):.4f} | STFT {val_metrics.get('stft', 0.0):.4f} | "
+                    f"PitchErr {val_metrics.get('pitch_error_semitones', 0.0):.2f}st | "
+                    f"VoicingAcc {val_metrics.get('voicing_accuracy', 0.0)*100:.1f}%"
+                )
+                print(val_msg)
+                val_entry = {"step": step, "elapsed": time.time() - start_time, **val_metrics}
+                with val_log_path.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(val_entry) + "\n")
+
+                cur_val_loss = val_metrics.get("base_loss", float("inf"))
+                if cur_val_loss < best_val_loss:
+                    best_val_loss = cur_val_loss
+                    best_path = args.output / "checkpoint_best.pt"
+                    export_model(system.model, best_path, step=step, annotation=train_dataset.annotation)
+                    print(f"[Best Checkpoint] New best val loss {best_val_loss:.4f} -> {best_path}")
+
+            generate_listening_samples(system.model, args.output, step)
         # Periodic checkpoint
         if step % args.save_every == 0 or step == args.steps:
             ckpt_path = args.output / f"checkpoint_{step:06d}.pt"

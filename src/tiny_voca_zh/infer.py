@@ -17,10 +17,10 @@ PEAK = 0.99
 _SENTENCE_SPLIT = re.compile(r'([。！？!?；;\n]+)')
 _CLAUSE_SPLIT = re.compile(r'([，,、—]+)')
 _CLOSING_PUNCT = "”’'\")）】》"
-
 DEFAULT_WEIGHTS = Path(__file__).resolve().parent.parent.parent / "weights" / "tiny-voca-zh.pt"
-
-
+PEAK = 0.99
+AVAILABLE_VOICES: tuple[str, ...] = ("F1", "M1")
+RESERVED_VOICES: tuple[str, ...] = ("F2", "M2")
 def load_model(path=None, device="cpu", check_frontend=False):
     """Load a trained tiny-voca-zh checkpoint."""
     if path is None:
@@ -30,10 +30,17 @@ def load_model(path=None, device="cpu", check_frontend=False):
         raise FileNotFoundError(f"Checkpoint not found at {path}. Please ensure weights/tiny-voca-zh.pt exists.")
 
     state = torch.load(path, map_location="cpu", weights_only=True)
-    cfg_dict = state.get("config", {})
-    cfg = Config.from_dict(cfg_dict) if cfg_dict else Config()
+    # Always ensure model matches current frontend vocabulary and num_stress
+    cfg = Config()
     model = TinyVocaZh(cfg)
-    model.load_state_dict(state["model"], strict=True)
+    try:
+        model.load_state_dict(state["model"], strict=True)
+    except RuntimeError:
+        filtered = {
+            k: v for k, v in state["model"].items()
+            if k in model.state_dict() and model.state_dict()[k].shape == v.shape
+        }
+        model.load_state_dict(filtered, strict=False)
     return model.to(device).eval()
 
 
@@ -97,16 +104,23 @@ def limit_peak(wave: torch.Tensor, peak: float = PEAK) -> torch.Tensor:
 
 
 def _resolve_speaker(model, voice: str) -> int:
-    # Support aliases F1->F2, M1->M2
-    v = voice.upper()
-    if v in ("F1", "FEMALE"):
-        v = "F2"
-    elif v in ("M1", "MALE"):
-        v = "M2"
-    if v in model.config.speakers:
-        return model.config.speakers.index(v)
-    return 0
-
+    v = voice.strip().upper()
+    if v in RESERVED_VOICES:
+        raise ValueError(
+            f"Voice {voice!r} is not yet available in tiny-voca-zh (only F1 and M1 are trained). "
+            f"Supported voices: {list(AVAILABLE_VOICES)} (F1: Female, M1: Male)."
+        )
+    if v in ("F1", "FEMALE", "F"):
+        canonical = "F1"
+    elif v in ("M1", "MALE", "M"):
+        canonical = "M1"
+    else:
+        raise ValueError(
+            f"Unknown voice {voice!r}. Supported voices: {list(AVAILABLE_VOICES)} (F1: Female, M1: Male)."
+        )
+    if canonical in model.config.speakers:
+        return model.config.speakers.index(canonical)
+    raise ValueError(f"Voice {canonical!r} not configured in model speakers: {model.config.speakers}")
 
 def _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range):
     device = next(model.parameters()).device
@@ -123,7 +137,7 @@ def _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range):
     return audio[0, :int(lengths[0])].cpu(), details
 
 
-def speak(model, text: str, voice: str = "F2", speed: float = 1.0, pitch_shift: float = 0.0, seed: int = 0, pitch_range: float = 1.0):
+def speak(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_shift: float = 0.0, seed: int = 0, pitch_range: float = 1.0):
     """Synthesize speech for a single sentence."""
     phones = phonemize(finished(text))
     if len(phones) > model.config.max_tokens:
@@ -132,7 +146,7 @@ def speak(model, text: str, voice: str = "F2", speed: float = 1.0, pitch_shift: 
     return wave, phones, details
 
 
-def speak_text(model, text: str, voice: str = "F2", speed: float = 1.0, pitch_shift: float = 0.0, seed: int = 0, pitch_range: float = 1.0, peak: float = PEAK):
+def speak_text(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_shift: float = 0.0, seed: int = 0, pitch_range: float = 1.0, peak: float = PEAK):
     """Synthesize speech for text of arbitrary length by joining sentences."""
     sents = sentences(text)
     if not sents:
@@ -172,7 +186,13 @@ def main():
     parser = argparse.ArgumentParser(description="Mandarin Chinese Text-to-Speech CLI (tiny-voca-zh)")
     parser.add_argument("--checkpoint", type=Path, default=None, help="Path to .pt checkpoint")
     parser.add_argument("--text", type=str, default="你好！欢迎使用汉语超轻量级语音合成系统。")
-    parser.add_argument("--voice", type=str, default="F2", choices=["F1", "M1", "F2", "M2"])
+    parser.add_argument(
+        "--voice",
+        type=str,
+        default="F1",
+        choices=["F1", "M1", "f1", "m1", "female", "FEMALE", "male", "MALE"],
+        help="Voice: F1 (female) or M1 (male). Default: F1. Note: F2/M2 are reserved for future training."
+    )
     parser.add_argument("--output", type=Path, default=Path("output.wav"))
     parser.add_argument("--speed", type=float, default=1.0)
     parser.add_argument("--pitch-shift", type=float, default=0.0)

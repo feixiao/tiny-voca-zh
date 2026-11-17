@@ -1,7 +1,9 @@
 import torch
 from tiny_voca_zh.config import Config
+import pytest
 from tiny_voca_zh.infer import (
-    sentences, finished, split_long_clause, limit_peak, speak, speak_text
+    sentences, finished, split_long_clause, limit_peak, speak, speak_text,
+    _resolve_speaker, AVAILABLE_VOICES
 )
 from tiny_voca_zh.model import TinyVocaZh
 
@@ -52,3 +54,28 @@ def test_speak_single_and_text():
     assert full_wave.ndim == 1
     assert len(full_wave) > len(wave)
     assert full_wave.abs().max().item() <= 0.99001
+
+
+def test_resolve_speaker_and_restrictions():
+    cfg = Config()
+    model = TinyVocaZh(cfg).eval()
+
+    assert AVAILABLE_VOICES == ("F1", "M1")
+    assert _resolve_speaker(model, "F1") == 0
+    assert _resolve_speaker(model, "f1") == 0
+    assert _resolve_speaker(model, "female") == 0
+    assert _resolve_speaker(model, "FEMALE") == 0
+
+    assert _resolve_speaker(model, "M1") == 1
+    assert _resolve_speaker(model, "m1") == 1
+    assert _resolve_speaker(model, "male") == 1
+    assert _resolve_speaker(model, "MALE") == 1
+
+    with pytest.raises(ValueError, match="not yet available"):
+        _resolve_speaker(model, "F2")
+
+    with pytest.raises(ValueError, match="not yet available"):
+        _resolve_speaker(model, "M2")
+
+    with pytest.raises(ValueError, match="Unknown voice"):
+        _resolve_speaker(model, "UNKNOWN_VOICE")

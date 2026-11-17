@@ -19,15 +19,18 @@ import numpy as np
 import soundfile as sf
 import torch
 
-MODEL = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+DEFAULT_MODEL = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
 BATCH = 8
 
 
 def normalize_chinese_text(text: str) -> str:
     """Normalize text for Character Error Rate comparison."""
     import re
+    import zhconv
     from tiny_voca_zh.tn import normalize_text
     norm = normalize_text(text)
+    # Convert Traditional Chinese to Simplified Chinese
+    norm = zhconv.convert(norm, "zh-cn")
     # Remove all punctuation and whitespace
     return re.sub(r'[^\w\u4e00-\u9fff]', '', norm)
 
@@ -61,10 +64,13 @@ def main():
     parser = argparse.ArgumentParser(description="Generate Chinese speech dataset with Qwen-TTS")
     parser.add_argument("--scripts", type=Path, required=True, help="Input sentences JSONL (id, text)")
     parser.add_argument("--root", type=Path, required=True, help="Output root directory")
+    parser.add_argument("--model", type=str, default=DEFAULT_MODEL, help="HuggingFace model ID for Qwen3-TTS")
     parser.add_argument("--references", type=Path, default=None, help="Directory containing F1.wav, M1.wav")
     parser.add_argument("--limit", type=int, default=None, help="Max scripts to process")
+    parser.add_argument("--cer-threshold", type=float, default=0.08, help="Maximum allowed Character Error Rate (default: 0.08)")
     parser.add_argument("--backend", type=str, choices=["qwen", "edge", "auto"], default="auto")
-    parser.add_argument("--device", type=str, default="cuda:0" if torch.cuda.is_available() else "cpu")
+    device_default = "cuda:0" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
+    parser.add_argument("--device", type=str, default=device_default)
     parser.add_argument("--seed", type=int, default=20261116)
     args = parser.parse_args()
 
@@ -91,9 +97,9 @@ def main():
     try:
         from qwen_tts import Qwen3TTSModel
         use_qwen = True
-        print(f"[INFO] Using Qwen3-TTS model: {MODEL} on {args.device}")
+        print(f"[INFO] Using Qwen3-TTS model: {args.model} on {args.device}")
         model = Qwen3TTSModel.from_pretrained(
-            MODEL,
+            args.model,
             device_map=args.device,
             dtype=torch.float32,
         )
@@ -110,79 +116,104 @@ def main():
     except Exception as e:
         print(f"[INFO] Faster-Whisper not available for screening ({e}), will skip ASR thresholding.")
 
-    accepted_count = 0
-    with manifest_path.open("a", encoding="utf-8") as manifest_file:
-        for idx, job in enumerate(jobs):
-            clip_id = job["id"]
-            row = job["row"]
-            text = row["text"]
-            voice = job["voice"]
-            out_audio = audio_dir / f"{clip_id}.wav"
+    # Filter pending jobs
+    pending_jobs = []
+    for job in jobs:
+        clip_id = job["id"]
+        out_audio = audio_dir / f"{clip_id}.wav"
+        cur = db.execute("SELECT status FROM clips WHERE id=?", (clip_id,))
+        res = cur.fetchone()
+        if not (res and res[0] == "accepted" and out_audio.exists()):
+            pending_jobs.append(job)
 
-            # Check existing in SQLite
-            cur = db.execute("SELECT status FROM clips WHERE id=?", (clip_id,))
-            res = cur.fetchone()
-            if res and res[0] == "accepted" and out_audio.exists():
+    print(f"Pending jobs to generate: {len(pending_jobs)} / {len(jobs)}")
+
+    accepted_count = 0
+    batch_size = 4
+    with manifest_path.open("a", encoding="utf-8") as manifest_file:
+        for b_idx in range(0, len(pending_jobs), batch_size):
+            batch = pending_jobs[b_idx : b_idx + batch_size]
+            batch_texts = [j["row"]["text"] for j in batch]
+            batch_speakers = ["serena" if j["voice"] == "F1" else "uncle_fu" for j in batch]
+
+            try:
+                waves, rate = model.generate_custom_voice(
+                    text=batch_texts,
+                    speaker=batch_speakers,
+                    language="chinese"
+                )
+            except Exception as e:
+                print(f"[ERROR] Batch generation failed: {e}")
                 continue
 
-            rate = 24000
-            wave = None
+            for job, raw_wave in zip(batch, waves):
+                clip_id = job["id"]
+                row = job["row"]
+                text = row["text"]
+                voice = job["voice"]
+                out_audio = audio_dir / f"{clip_id}.wav"
 
-            # Qwen-TTS generation: Serena (female) and Uncle Fu (male)
-            speaker = "serena" if voice == "F1" else "uncle_fu"
-            waves, rate = model.generate_custom_voice(
-                text=text,
-                speaker=speaker,
-                language="chinese"
-            )
-            wave = np.asarray(waves[0], dtype=np.float32)
+                wave = np.asarray(raw_wave, dtype=np.float32)
+                duration = len(wave) / rate
+                peak = float(np.max(np.abs(wave))) if len(wave) else 0.0
+                rms = float(np.sqrt(np.mean(wave ** 2))) if len(wave) else 0.0
 
-            duration = len(wave) / rate
-            peak = float(np.max(np.abs(wave))) if len(wave) else 0.0
+                # Level 2: Acoustic screening
+                reasons = []
+                if duration < 0.5 or duration > 35:
+                    reasons.append("duration_out_of_range")
+                if peak < 1e-4:
+                    reasons.append("silent_audio")
+                if peak >= 0.999:
+                    reasons.append("clipping_distortion")
+                if rms < 0.005:
+                    reasons.append("low_snr_energy")
 
-            # Quality screening
-            reasons = []
-            if duration < 0.5 or duration > 35:
-                reasons.append("duration")
-            if peak < 1e-4:
-                reasons.append("silent_audio")
+                # Level 1: ASR CER screening
+                cer = 0.0
+                if asr and not reasons:
+                    try:
+                        import scipy.signal
+                        from tiny_voca_zh.tn import normalize_text
+                        norm_text = normalize_text(text)
+                        wave_16k = scipy.signal.resample(wave, int(len(wave) * 16000 / rate)).astype(np.float32)
+                        segments, _ = asr.transcribe(
+                            wave_16k, language="zh", beam_size=3,
+                            initial_prompt=norm_text
+                        )
+                        transcript = "".join(s.text for s in segments)
+                        cer = character_error_rate(norm_text, transcript)
+                        if cer > args.cer_threshold:
+                            reasons.append(f"asr_cer_too_high_{cer:.2f}")
+                    except Exception as e:
+                        reasons.append(f"asr_eval_error_{e}")
+                elif not asr and not reasons:
+                    reasons.append("unscreened_asr_unavailable")
 
-            # ASR check
-            cer = 0.0
-            if asr and not reasons:
-                try:
-                    segments, _ = asr.transcribe(wave, language="zh", beam_size=3)
-                    transcript = "".join(s.text for s in segments)
-                    cer = character_error_rate(text, transcript)
-                    if cer > 0.15:
-                        reasons.append(f"asr_cer_too_high_{cer:.2f}")
-                except Exception:
-                    pass
+                status = "accepted" if not reasons else "rejected"
+                if status == "accepted" and peak > 0:
+                    # Peak normalize to 0.95
+                    norm_wave = wave * (0.95 / peak)
+                    sf.write(str(out_audio), norm_wave, rate)
+                    accepted_count += 1
 
-            status = "accepted" if not reasons else "rejected"
-            if status == "accepted" and peak > 0:
-                # Peak normalize to 0.95
-                norm_wave = wave * (0.95 / peak)
-                sf.write(str(out_audio), norm_wave, rate)
-                accepted_count += 1
+                    record = {
+                        "id": clip_id,
+                        "text": text,
+                        "speaker": voice,
+                        "audio": f"audio/{clip_id}.wav",
+                        "duration": round(duration, 2),
+                        "cer": cer,
+                        "teacher_model": args.model,
+                    }
+                    manifest_file.write(json.dumps(record, ensure_ascii=False) + "\n")
+                    manifest_file.flush()
 
-                record = {
-                    "id": clip_id,
-                    "text": text,
-                    "speaker": voice,
-                    "audio": f"audio/{clip_id}.wav",
-                    "duration": duration,
-                    "cer": cer,
-                }
-                manifest_file.write(json.dumps(record, ensure_ascii=False) + "\n")
-                manifest_file.flush()
-
-            db.execute("INSERT OR REPLACE INTO clips(id, status, attempts, payload) VALUES(?,?,?,?)",
-                       (clip_id, status, 1, json.dumps({"cer": cer, "reasons": reasons})))
-            db.commit()
-
-            if (idx + 1) % 10 == 0 or idx == len(jobs) - 1:
-                print(f"[{idx+1}/{len(jobs)}] Accepted: {accepted_count} clips ({accepted_count * duration / 60:.1f} min)")
+                db.execute("INSERT OR REPLACE INTO clips(id, status, attempts, payload) VALUES(?,?,?,?)",
+                           (clip_id, status, 1, json.dumps({"cer": cer, "reasons": reasons, "teacher_model": args.model})))
+                db.commit()
+            done_so_far = min(b_idx + len(batch), len(pending_jobs))
+            print(f"[{done_so_far}/{len(pending_jobs)}] Generated batch. Accepted in this run: {accepted_count}")
 
     print(f"Generation complete. Total accepted clips: {accepted_count} -> {manifest_path}")
 

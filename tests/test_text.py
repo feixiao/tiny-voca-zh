@@ -5,12 +5,18 @@ from tiny_voca_zh.g2p import g2p, split_pinyin, apply_tone_sandhi
 
 
 def test_symbols_inventory():
-    assert len(SYMBOLS) == 76
+    assert len(SYMBOLS) == 80
     assert SYMBOLS[0] == "<pad>"
     assert SYMBOLS[1] == "<bos>"
     assert SYMBOLS[2] == "<eos>"
     assert "b" in SYMBOL_TO_ID
     assert "," in SYMBOL_TO_ID
+    # Verify native phonemes are preserved
+    assert "zh" in SYMBOL_TO_ID
+    assert "j" in SYMBOL_TO_ID
+    assert "v" in SYMBOL_TO_ID
+    assert "ir" in SYMBOL_TO_ID
+    assert "iz" in SYMBOL_TO_ID
 
 
 def test_text_normalization():
@@ -95,7 +101,16 @@ def test_phonemize():
     assert len(p.tones) == len(p.tokens)
     assert len(p.stress) == len(p.tokens)
     assert len(p) == len(p.tokens)
-    assert all(s in (0, 1, 2) for s in p.stress)
+    assert all(s in (0, 1, 2, 3, 4, 5) for s in p.stress)
+
+    # Test minimal pairs distinguishability
+    p_ma1 = phonemize("妈")
+    p_ma4 = phonemize("骂")
+    assert p_ma1.stress != p_ma4.stress
+
+    p_lu = phonemize("路")
+    p_lv = phonemize("绿")
+    assert p_lu.tokens != p_lv.tokens
 
 
 def test_nothing_to_pronounce():

@@ -20,8 +20,10 @@ def test_onnx_export_and_runtime(tmp_path):
 
     meta = metadata(model)
     assert meta["sample_rate"] == 24000
-    assert len(meta["symbols"]) == 76
+    assert len(meta["symbols"]) == 80
     assert "F2" in meta["voices"]
+    assert meta["available_voices"] == ["F1", "M1"]
+    assert meta["voice_samples"]["F1"] > 0
 
     # Verify with onnxruntime
     session = ort.InferenceSession(str(onnx_path))

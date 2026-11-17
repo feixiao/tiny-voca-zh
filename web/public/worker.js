@@ -145,6 +145,11 @@ function splitPinyin(pyStr) {
   else if (fin === "uen") fin = "un";
   else if (fin === "uei") fin = "ui";
   else if (fin === "iou") fin = "iu";
+
+  if (fin === "i") {
+    if (["zh", "ch", "sh", "r"].includes(init)) fin = "ir";
+    else if (["z", "c", "s"].includes(init)) fin = "iz";
+  }
   return [init, fin, tone];
 }
 
@@ -187,7 +192,6 @@ function phonemize(text) {
   let stress = [0];
 
   for (let [ch, init, fin, tone] of parsed) {
-    let st = (tone === 1 || tone === 4) ? 1 : ((tone === 2 || tone === 3) ? 2 : 0);
     if (!init && !fin) {
       if (ch in symbolToId) {
         tokens.push(ch);
@@ -195,15 +199,16 @@ function phonemize(text) {
         stress.push(0);
       }
     } else {
-      let parts = [];
-      if (init && MAPPING[init]) parts.push(...MAPPING[init]);
-      if (fin && MAPPING[fin]) parts.push(...MAPPING[fin]);
-      for (let ipa of parts) {
-        if (ipa in symbolToId) {
-          tokens.push(ipa);
-          ids.push(symbolToId[ipa]);
-          stress.push(st);
-        }
+      let t = Math.max(0, Math.min(tone || 0, 5));
+      if (init && init in symbolToId) {
+        tokens.push(init);
+        ids.push(symbolToId[init]);
+        stress.push(t);
+      }
+      if (fin && fin in symbolToId) {
+        tokens.push(fin);
+        ids.push(symbolToId[fin]);
+        stress.push(t);
       }
     }
   }
@@ -284,9 +289,21 @@ onmessage = async (e) => {
   } else if (msg.type === "speak") {
     const { id, text, voice, speed = 1.0, pitchShift = 0.0, pitchRange = 1.0 } = msg;
     const sents = splitSentences(text);
-    // Voice index: 0 for F2 (female), 1 for M2 (male)
-    const voiceIdx = (voice === "M2" || voice === "M1") ? 1 : 0;
-
+    // Voice index: 0 for F1 (female), 1 for M1 (male).
+    // Note: F2/M2 are reserved for future datasets and fall back to F1/M1 with a console warning.
+    let voiceIdx = 0;
+    const v = (voice || "F1").toUpperCase();
+    if (v === "M1" || v === "MALE" || v === "M") {
+      voiceIdx = 1;
+    } else if (v === "F1" || v === "FEMALE" || v === "F") {
+      voiceIdx = 0;
+    } else if (v === "M2") {
+      console.warn("Voice M2 is not yet trained in current checkpoint; falling back to M1.");
+      voiceIdx = 1;
+    } else if (v === "F2") {
+      console.warn("Voice F2 is not yet trained in current checkpoint; falling back to F1.");
+      voiceIdx = 0;
+    }
     let fullAudio = [];
     let totalSamples = 0;
     const startTime = performance.now();

@@ -77,13 +77,13 @@ class AnnotatedDataset:
             )
             voiced = torch.maximum(voiced, vowel.to(voiced.dtype))
 
-        speaker_idx = c.speakers.index(row["speaker"]) if row["speaker"] in c.speakers else 0
+        spk = row.get("speaker", "F1")
+        speaker_idx = c.speakers.index(spk) if spk in c.speakers else 0
 
-        # Ensure stress values are strictly within [0, c.num_stress - 1]
+        # Discrete tone / stress values strictly within [0, c.num_stress - 1]
         stress_vals = row.get("stress")
         if stress_vals is None:
-            raw_tones = row.get("tones", [0] * len(row["tokens"]))
-            stress_vals = [1 if t in (1, 4) else (2 if t in (2, 3) else 0) for t in raw_tones]
+            stress_vals = row.get("tones", [0] * len(row["tokens"]))
         stress_vals = [min(c.num_stress - 1, max(0, int(s))) for s in stress_vals]
 
         item = {
@@ -148,3 +148,17 @@ class BucketSampler:
     def load_state(self, state):
         self.generator.set_state(state["generator"].cpu())
         self.pending = [list(b) for b in state["pending"]]
+
+
+def append(stream, record):
+    """Append JSON record to stream."""
+    stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+    stream.flush()
+
+
+def atomic_json(path, data):
+    """Save data to JSON atomically."""
+    path = Path(path)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)

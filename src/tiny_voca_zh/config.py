@@ -19,11 +19,11 @@ class Config:
     n_mels: int = 80
     f0_min: float = 50.0
     f0_max: float = 600.0
-    speakers: tuple[str, ...] = ("F2", "M2")
+    speakers: tuple[str, ...] = ("F1", "M1", "F2", "M2")
 
-    # Phoneme tokens and stress
-    vocab_size: int = 76
-    num_stress: int = 3
+    # Mandarin Chinese phoneme tokens and 6 tones
+    vocab_size: int = 80
+    num_stress: int = 6
 
     # Text encoder and frame-level transformers
     channels: int = 192

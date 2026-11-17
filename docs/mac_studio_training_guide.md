@@ -44,10 +44,9 @@ python scripts/build_text_zh.py \
 ```
 
 ### 第二阶段：Qwen-TTS 教师模型合成与质检
-利用阿里通义实验室开源的 **Qwen3-TTS**（`Qwen/Qwen3-TTS-12Hz-1.7B-Base`）定制两套标准中文播音音色：
-- **`ZH_F1`**：温和清晰、节奏平稳的标准普通话女声播音员。
-- **`ZH_M1`**：浑厚稳重、吐字饱满的标准普通话男声播音员。
-
+利用阿里通义开源的 **Qwen3-TTS**（默认 `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice`）定制两套标准中文播音音色：
+- **`F1`**：温和清晰、节奏平稳的标准普通话女声播音员（对应 custom voice "serena"）。
+- **`M1`**：浑厚稳重、吐字饱满的标准普通话男声播音员（对应 custom voice "uncle_fu"）。
 使用内置的 Faster-Whisper ASR 计算字错率（Character Error Rate, CER ≤ 10%），剔除幻觉音频，并做 0.95 峰值归一化：
 
 ```bash

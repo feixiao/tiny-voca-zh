@@ -1,8 +1,19 @@
-"""Mandarin Chinese front end: text -> IPA phonemes with stress/tone features.
+"""Mandarin Chinese front end: text -> native Chinese phonemes with 6-tone features.
 
-Maps Chinese text (via text normalization and G2P with tone sandhi) into
-the 76-symbol universal acoustic inventory of tiny-voca, producing clear,
-articulate speech with the pretrained acoustic model and source-filter vocoder.
+Tokens:
+- 5 Specials: <pad>, <bos>, <eos>, <sp>, <unk>
+- 12 Punctuation: , . ? ! ; : " ' ( ) — …
+- 23 Initials (声母): b, p, m, f, d, t, n, l, g, k, h, j, q, x, zh, ch, sh, r, z, c, s, y, w
+- 40 Finals (韵母): a, o, e, ê, i, u, v, ai, ei, ao, ou, ia, ie, iao, iu, ua, uo, uai, ui, ve, io, an, en, ang, eng, ong, ian, in, iang, ing, iong, uan, un, uang, ueng, van, vn, er, ir, iz
+Total symbols: 80.
+
+Tones (0-5 mapped to stress embedding):
+- 0: None / Punctuation / Specials
+- 1: 阴平 (55, high-level)
+- 2: 阳平 (35, mid-rising)
+- 3: 上声 (214, low-dipping)
+- 4: 去声 (51, high-falling)
+- 5: 轻声 (neutral tone)
 """
 
 from dataclasses import dataclass
@@ -11,22 +22,15 @@ import json
 from typing import List, Tuple
 
 from .tn import normalize_text
-from .g2p import g2p
+from .g2p import g2p, INITIALS, FINALS
 
-FRONTEND_VERSION = 4
+FRONTEND_VERSION = 5
 
 PAD, BOS, EOS, SP, UNK = "<pad>", "<bos>", "<eos>", "<sp>", "<unk>"
 SPECIALS = (PAD, BOS, EOS, SP, UNK)
 PUNCTUATION = (",", ".", "?", "!", ";", ":", '"', "'", "(", ")", "—", "…")
-CONSONANTS = (
-    "p", "b", "t", "d", "k", "ɡ", "f", "v", "θ", "ð", "s", "z", "ʃ", "ʒ", "h",
-    "m", "n", "ŋ", "l", "ɹ", "j", "w", "tʃ", "dʒ", "ɾ", "ʔ"
-)
-VOWELS = (
-    "ə", "ɐ", "ɚ", "ᵻ", "ɪ", "i", "iː", "ɛ", "æ", "ʌ", "ɑː", "ɔ", "ɔː", "ʊ", "uː", "ɜː",
-    "eɪ", "aɪ", "ɔɪ", "oʊ", "aʊ", "iə", "oː",
-    "ɑːɹ", "ɔːɹ", "oːɹ", "ɪɹ", "ɛɹ", "ʊɹ", "aɪɚ", "aɪə", "əl", "n̩"
-)
+CONSONANTS = INITIALS
+VOWELS = FINALS
 PHONES = CONSONANTS + VOWELS
 SYMBOLS = SPECIALS + PUNCTUATION + PHONES
 
@@ -38,35 +42,8 @@ PHONE_IDS = frozenset(SYMBOL_TO_ID[p] for p in PHONES)
 VOWEL_SET = frozenset(VOWELS)
 VOWEL_IDS = frozenset(SYMBOL_TO_ID[v] for v in VOWELS)
 FINAL_IDS = VOWEL_IDS
-
-# Complete Mandarin Chinese Initial & Final mapping to IPA phonemes
-MAPPING = {
-    # 23 Initials
-    "b": ["b"], "p": ["p"], "m": ["m"], "f": ["f"],
-    "d": ["d"], "t": ["t"], "n": ["n"], "l": ["l"],
-    "g": ["ɡ"], "k": ["k"], "h": ["h"],
-    "j": ["dʒ", "iː"], "q": ["tʃ", "iː"], "x": ["ʃ", "iː"],
-    "zh": ["dʒ"], "ch": ["tʃ"], "sh": ["ʃ"], "r": ["ɹ"],
-    "z": ["z"], "c": ["t", "s"], "s": ["s"],
-    "y": ["j"], "w": ["w"],
-
-    # 38 Finals
-    "a": ["ɑː"], "o": ["ɔː"], "e": ["ə"], "ê": ["ɛ"],
-    "i": ["iː"], "u": ["uː"], "v": ["iː"],
-    "ai": ["aɪ"], "ei": ["eɪ"], "ao": ["aʊ"], "ou": ["oʊ"],
-    "ia": ["j", "ɑː"], "ie": ["j", "ɛ"], "iao": ["j", "aʊ"], "iu": ["j", "oʊ"],
-    "ua": ["w", "ɑː"], "uo": ["w", "ɔː"], "uai": ["w", "aɪ"], "ui": ["w", "eɪ"],
-    "ve": ["j", "ɛ"], "io": ["j", "ɔː"],
-    "an": ["æ", "n"], "en": ["ə", "n"], "ang": ["ɑː", "ŋ"], "eng": ["ə", "ŋ"], "ong": ["ʊ", "ŋ"],
-    "ian": ["j", "ɛ", "n"], "in": ["ɪ", "n"], "iang": ["j", "ɑː", "ŋ"], "ing": ["ɪ", "ŋ"], "iong": ["j", "ʊ", "ŋ"],
-    "uan": ["w", "æ", "n"], "un": ["w", "ə", "n"], "uang": ["w", "ɑː", "ŋ"], "ueng": ["w", "ə", "ŋ"],
-    "van": ["j", "ɛ", "n"], "vn": ["j", "ɪ", "n"],
-    "er": ["ɚ"],
-
-    # Punctuation
-    ",": [","], ".": ["."], "?": ["?"], "!": ["!"], ";": [";"], ":": [":"],
-    '"': ['"'], "'": ["'"], "(": ["("], ")": [")"], "—": ["—"], "…": ["…"]
-}
+CONSONANT_SET = frozenset(CONSONANTS)
+CONSONANT_IDS = frozenset(SYMBOL_TO_ID[c] for c in CONSONANTS)
 
 
 class NothingToPronounce(ValueError):
@@ -87,62 +64,58 @@ class Phonemized:
 
 def frontend_identity():
     return {
+        "language": "zh",
         "frontend_version": FRONTEND_VERSION,
         "phonemizer": "tiny-voca-zh",
         "symbols": list(SYMBOLS),
-        "fingerprint": "c729f235e10daa1a08ce7711169c1cb93fb552b3c24eecb16527513d7b69d4da",
+        "vocab_size": len(SYMBOLS),
+        "num_tones": 6,
     }
 
 
 def frontend_fingerprint():
-    return "c729f235e10daa1a08ce7711169c1cb93fb552b3c24eecb16527513d7b69d4da"
+    return hashlib.sha256(json.dumps(frontend_identity(), sort_keys=True).encode()).hexdigest()
 
 
 def phonemize(text: str) -> Phonemized:
-    """Convert raw Chinese text into Phonemized IPA tokens and stress/tones."""
+    """Convert raw Chinese text into Phonemized native Chinese tokens and 6-tone features."""
     norm_text = normalize_text(text)
     if not norm_text.strip():
         raise NothingToPronounce(f"no pronounceable content in {text!r}")
 
     pairs = g2p(norm_text)
-    has_phoneme = any(tok in MAPPING for tok, _ in pairs if tok not in PUNCTUATION)
+    has_phoneme = any(tok in PHONE_SET for tok, _ in pairs)
     if not has_phoneme:
         raise NothingToPronounce(f"no pronounceable syllables in {text!r}")
 
     tokens = [BOS]
     ids = [SYMBOL_TO_ID[BOS]]
-    stress = [0]
     tones = [0]
 
     for tok, tone in pairs:
-        # Map Mandarin tone to lexical stress:
-        # Tone 1 & 4 -> 1 (primary stress)
-        # Tone 2 & 3 -> 2 (secondary stress)
-        # Tone 5 / 0 -> 0 (unstressed)
-        if tone in (1, 4):
-            st = 1
-        elif tone in (2, 3):
-            st = 2
+        # Punctuation or special symbols
+        if tok in PUNCTUATION:
+            tokens.append(tok)
+            ids.append(SYMBOL_TO_ID[tok])
+            tones.append(0)
+        elif tok in SYMBOL_TO_ID:
+            tokens.append(tok)
+            ids.append(SYMBOL_TO_ID[tok])
+            tones.append(max(0, min(int(tone), 5)))
         else:
-            st = 0
-
-        ipa_list = MAPPING.get(tok, [tok] if tok in SYMBOL_TO_ID else [UNK])
-        for ipa in ipa_list:
-            if ipa in SYMBOL_TO_ID:
-                tokens.append(ipa)
-                ids.append(SYMBOL_TO_ID[ipa])
-                stress.append(st)
-                tones.append(tone)
+            tokens.append(UNK)
+            ids.append(SYMBOL_TO_ID[UNK])
+            tones.append(max(0, min(int(tone), 5)))
 
     tokens.append(EOS)
     ids.append(SYMBOL_TO_ID[EOS])
-    stress.append(0)
     tones.append(0)
 
+    # In tiny-voca architecture, 'stress' is the discrete prosodic feature fed to self.stress()
     return Phonemized(
         text=text,
         tokens=tuple(tokens),
         ids=tuple(ids),
-        stress=tuple(stress),
+        stress=tuple(tones),
         tones=tuple(tones),
     )

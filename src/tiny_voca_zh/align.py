@@ -1,21 +1,56 @@
 """Mandarin Chinese phoneme-level forced alignment for tiny-voca-zh.
 
-Uses CTC Viterbi alignment to compute accurate frame durations for each phoneme.
+Uses Whisper word timestamps with sequence-aligned character anchoring,
+VAD silence segmentation, and CTC Viterbi alignment for phoneme duration modeling.
 """
 
 from dataclasses import dataclass
 import math
-import numpy as np
-import torch
+import re
+from typing import Optional
 
-from .text import PHONE_SET, PUNCTUATION, SP, UNK
+import jieba
+import numpy as np
+from pypinyin import Style, pinyin
+import torch
+import zhconv
+
+from .g2p import split_pinyin
+from .text import (
+    BOS,
+    CONSONANTS,
+    EOS,
+    PHONE_SET,
+    PUNCTUATION,
+    SP,
+    UNK,
+    VOWELS,
+)
+from .tn import normalize_text
+
+
+VOICED_PHONES = set(VOWELS) | {"m", "n", "l", "r", "y", "w"}
+UNVOICED_CONSONANTS = set(CONSONANTS) - {"m", "n", "l", "r", "y", "w"}
 
 
 @dataclass(frozen=True)
 class AlignmentSettings:
     onset_offset_seconds: float = -0.015  # 15 ms onset lead
-    min_pause_frames: int = 6             # ~64 ms pause threshold
+    min_pause_frames: int = 4             # ~42 ms pause threshold
     energy_window: int = 512
+    min_consonant_frames: int = 2
+    min_vowel_frames: int = 3
+
+
+@dataclass
+class QualityProbeResult:
+    passed: bool
+    one_frame_fraction: float
+    voicing_flip_accuracy: float
+    eos_ratio: float
+    total_frames: int
+    num_tokens: int
+    reason: str = ""
 
 
 def ctc_viterbi(log_probs: np.ndarray, labels: list[int], blank: int = 0) -> np.ndarray:
@@ -68,7 +103,6 @@ def ctc_viterbi(log_probs: np.ndarray, labels: list[int], blank: int = 0) -> np.
 
 def path_to_durations(path: np.ndarray, num_tokens: int, target_frames: int) -> list[int]:
     """Convert CTC state path into per-token integer frame durations."""
-    # State 2k + 1 belongs to token k
     token_frames = [0] * num_tokens
     for s in path:
         if s % 2 == 1:
@@ -76,12 +110,10 @@ def path_to_durations(path: np.ndarray, num_tokens: int, target_frames: int) -> 
             if 0 <= tok_idx < num_tokens:
                 token_frames[tok_idx] += 1
 
-    # Ensure every token has at least 1 frame
     durations = [max(1, f) for f in token_frames]
     curr_sum = sum(durations)
     diff = target_frames - curr_sum
 
-    # Adjust diff on tokens with the most frames
     idx = 0
     step = 1 if diff > 0 else -1
     while diff != 0:
@@ -94,61 +126,316 @@ def path_to_durations(path: np.ndarray, num_tokens: int, target_frames: int) -> 
     return durations
 
 
-def align_audio_durations(audio: np.ndarray, sample_rate: int, hop: int, tokens: list[str], text: str, asr_model=None) -> list[int]:
-    """Compute millisecond-accurate frame durations for phoneme tokens using ASR alignment."""
-    total_frames = math.ceil(len(audio) / hop)
-    if asr_model is None:
-        try:
-            from faster_whisper import WhisperModel
-            asr_model = WhisperModel("tiny", device="cpu", compute_type="int8")
-        except Exception:
-            asr_model = None
+def _align_chars_dp(
+    text_chars: list[str],
+    whisper_chars: list[dict],
+    lead_f: int,
+    trail_f: int,
+    total_frames: int
+) -> list[dict]:
+    """Align text characters to Whisper recognized characters using LCS dynamic programming."""
+    n, m = len(text_chars), len(whisper_chars)
+    if n == 0:
+        return []
 
-    words = []
+    if m == 0:
+        # Fall back to uniform speech segment partition
+        speech_span = max(n * 4, total_frames - lead_f - trail_f)
+        step = speech_span // n
+        cur = lead_f
+        intervals = []
+        for idx in range(n):
+            nxt = cur + step if idx < n - 1 else total_frames - trail_f
+            intervals.append({"char": text_chars[idx], "start": cur, "end": max(cur + 2, nxt)})
+            cur = nxt
+        return intervals
+
+    dp = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            if text_chars[i - 1] == whisper_chars[j - 1]["char"]:
+                dp[i][j] = dp[i - 1][j - 1] + 2
+            else:
+                dp[i][j] = max(dp[i - 1][j], dp[i][j - 1])
+
+    i, j = n, m
+    matched = {}
+    while i > 0 and j > 0:
+        if text_chars[i - 1] == whisper_chars[j - 1]["char"] and dp[i][j] == dp[i - 1][j - 1] + 2:
+            matched[i - 1] = j - 1
+            i -= 1
+            j -= 1
+        elif dp[i - 1][j] >= dp[i][j - 1]:
+            i -= 1
+        else:
+            j -= 1
+
+    all_bounds = [None] * n
+    for text_idx, wh_idx in matched.items():
+        all_bounds[text_idx] = [whisper_chars[wh_idx]["start"], whisper_chars[wh_idx]["end"]]
+
+    if not matched:
+        speech_span = max(n * 4, total_frames - lead_f - trail_f)
+        step = speech_span // n
+        cur = lead_f
+        intervals = []
+        for idx in range(n):
+            nxt = cur + step if idx < n - 1 else total_frames - trail_f
+            intervals.append({"char": text_chars[idx], "start": cur, "end": max(cur + 2, nxt)})
+            cur = nxt
+        return intervals
+
+    first_matched = min(matched.keys())
+    first_start = all_bounds[first_matched][0]
+    if first_matched > 0:
+        span = max(first_matched * 4, first_start - lead_f)
+        step = span // first_matched
+        cur = lead_f
+        for idx in range(first_matched):
+            nxt = cur + step if idx < first_matched - 1 else first_start
+            all_bounds[idx] = [cur, nxt]
+            cur = nxt
+
+    last_matched = max(matched.keys())
+    last_end = all_bounds[last_matched][1]
+    trail_unmatched = n - 1 - last_matched
+    if trail_unmatched > 0:
+        span = max(trail_unmatched * 4, (total_frames - trail_f) - last_end)
+        step = span // trail_unmatched
+        cur = last_end
+        for idx in range(last_matched + 1, n):
+            nxt = cur + step if idx < n - 1 else (total_frames - trail_f)
+            all_bounds[idx] = [cur, nxt]
+            cur = nxt
+
+    for idx in range(n):
+        if all_bounds[idx] is None:
+            prev_idx = idx - 1
+            while all_bounds[prev_idx] is None:
+                prev_idx -= 1
+            next_idx = idx + 1
+            while all_bounds[next_idx] is None:
+                next_idx += 1
+            prev_end = all_bounds[prev_idx][1]
+            next_start = all_bounds[next_idx][0]
+            gap_len = next_idx - prev_idx
+            k = idx - prev_idx
+            dur = max(gap_len * 4, next_start - prev_end)
+            step = dur // gap_len
+            cur = prev_end + (k - 1) * step
+            nxt = prev_end + k * step if idx < next_idx - 1 else next_start
+            all_bounds[idx] = [cur, nxt]
+
+    return [{"char": text_chars[idx], "start": all_bounds[idx][0], "end": all_bounds[idx][1]} for idx in range(n)]
+
+
+def align_audio_durations(
+    audio: np.ndarray,
+    sample_rate: int,
+    hop: int,
+    tokens: list[str],
+    text: str,
+    asr_model=None,
+    prosody: Optional[np.ndarray] = None
+) -> list[int]:
+    """Compute millisecond-accurate, character-anchored frame durations using Whisper with sequence alignment."""
+    total_frames = math.ceil(len(audio) / hop)
+    norm = normalize_text(text)
+
+    # 1. Parse text into characters and token mapping
+    words_cut = jieba.lcut(norm, cut_all=False)
+    char_entries = []
+    for word in words_cut:
+        if re.fullmatch(r"[\s,\.\?!;:\"'\(\)—…，。？！；：、]+", word):
+            for ch in word:
+                if not ch.isspace():
+                    char_entries.append((ch, True, [ch]))
+            continue
+        py_list = pinyin(word, style=Style.TONE3, neutral_tone_with_five=True)
+        for char, py_entry in zip(word, py_list):
+            py_str = py_entry[0] if py_entry else ""
+            init, fin, _ = split_pinyin(py_str)
+            toks = []
+            if init:
+                toks.append(init)
+            if fin:
+                toks.append(fin)
+            char_entries.append((char, False, toks))
+
+    all_toks = [BOS]
+    for _, _, toks in char_entries:
+        all_toks.extend(toks)
+    all_toks.append(EOS)
+
+    # Fast fallback if token counts mismatch
+    if len(all_toks) != len(tokens):
+        durations = [max(1, total_frames // len(tokens))] * len(tokens)
+        durations[-1] += total_frames - sum(durations)
+        return durations
+
+    # 2. VAD: determine lead and trail silence
+    rms = np.array([
+        np.sqrt(np.mean(audio[f * hop : (f + 1) * hop] ** 2))
+        if (f + 1) * hop <= len(audio) else 0.0
+        for f in range(total_frames)
+    ])
+    voiced_idx = np.where(rms > 0.003)[0]
+    lead_silence = int(voiced_idx[0]) if len(voiced_idx) else 4
+    trail_silence = int(total_frames - voiced_idx[-1] - 1) if len(voiced_idx) else 4
+    lead_silence = max(2, min(lead_silence, total_frames // 6))
+    trail_silence = max(2, min(trail_silence, total_frames // 6))
+
+    # 3. Transcribe audio with Whisper using normalized prompt for character timestamps
+    valid_words = []
     if asr_model is not None:
         try:
-            segments, _ = asr_model.transcribe(audio.astype(np.float32), language="zh", word_timestamps=True)
-            words = [w for s in segments for w in s.words if w.word.strip()]
+            import scipy.signal
+            if sample_rate != 16000:
+                audio_16k = scipy.signal.resample(audio, int(len(audio) * 16000 / sample_rate)).astype(np.float32)
+            else:
+                audio_16k = audio.astype(np.float32)
+
+            segments, _ = asr_model.transcribe(
+                audio_16k,
+                language="zh",
+                word_timestamps=True,
+                initial_prompt=norm
+            )
+            raw_words = [w for s in segments for w in s.words if w.word.strip()]
+            for w in raw_words:
+                clean = re.sub(r"[^\w\u4e00-\u9fff]", "", zhconv.convert(w.word, "zh-cn"))
+                if not clean or (w.end - w.start) < 0.01:
+                    continue
+                valid_words.append({
+                    "word": clean,
+                    "start_frame": int(w.start * sample_rate / hop),
+                    "end_frame": int(w.end * sample_rate / hop)
+                })
         except Exception:
-            words = []
+            valid_words = []
 
-    from .text import CONSONANTS, PHONE_SET, PUNCTUATION, VOWELS
+    whisper_chars = []
+    for w in valid_words:
+        clean = w["word"]
+        dur = max(len(clean), w["end_frame"] - w["start_frame"])
+        step = dur // len(clean)
+        cur = w["start_frame"]
+        for idx, c in enumerate(clean):
+            nxt = cur + step if idx < len(clean) - 1 else w["end_frame"]
+            whisper_chars.append({"char": c, "start": cur, "end": nxt})
+            cur = nxt
 
-    durations = [0] * len(tokens)
-    if words:
-        # Lead silence to BOS
-        lead_silence = max(1, min(int(words[0].start * sample_rate / hop), total_frames // 4))
-        durations[0] = lead_silence
-    else:
-        durations[0] = 2
+    text_chars = [ch for ch, is_p, _ in char_entries if not is_p]
+    aligned_intervals = _align_chars_dp(text_chars, whisper_chars, lead_silence, trail_silence, total_frames)
 
-    # Weighting: Vowels get 3x time of consonants (natural speech ratio: vowels ~150-300ms, consonants ~30-60ms)
-    token_weights = []
-    for t in tokens:
-        if t in VOWELS:
-            token_weights.append(3.0)
-        elif t in CONSONANTS:
-            token_weights.append(1.0)
-        elif t in PUNCTUATION:
-            token_weights.append(2.0)
+    # 4. Assemble durations token by token
+    durations = [lead_silence]
+    char_idx = 0
+    last_end_frame = lead_silence
+    num_text_chars = len(aligned_intervals)
+
+    voiced_flag = prosody[:, 1] if (prosody is not None and prosody.ndim == 2 and prosody.shape[1] >= 2) else None
+
+    for _, is_punct, toks in char_entries:
+        if is_punct:
+            if char_idx < num_text_chars:
+                next_start = aligned_intervals[char_idx]["start"]
+                gap = max(4, next_start - last_end_frame)
+            else:
+                gap = 6
+            durations.append(gap)
+            last_end_frame += gap
         else:
-            token_weights.append(0.5)
+            cb = aligned_intervals[char_idx]
+            start_f = max(last_end_frame, cb["start"])
+            end_f = max(start_f + len(toks) * 2, cb["end"])
+            span = end_f - start_f
+            last_end_frame = end_f
+            char_idx += 1
 
-    speech_frames = max(len(tokens) - 2, total_frames - durations[0] - 2)
-    tot_w = sum(token_weights[1:-1]) or 1.0
-    for i in range(1, len(tokens) - 1):
-        durations[i] = max(1, int(token_weights[i] * speech_frames / tot_w))
+            if len(toks) == 1:
+                durations.append(max(2, span))
+            else:
+                c_tok, _ = toks[0], toks[1]
+                if c_tok in UNVOICED_CONSONANTS:
+                    c_dur = max(2, int(span * 0.28))
+                    if voiced_flag is not None:
+                        vf_slice = voiced_flag[start_f:end_f]
+                        onsets = np.where(vf_slice > 0.5)[0]
+                        if len(onsets) > 0 and onsets[0] >= 2 and (span - onsets[0]) >= 3:
+                            c_dur = int(onsets[0])
+                    v_dur = max(3, span - c_dur)
+                else:
+                    c_dur = max(2, int(span * 0.35))
+                    v_dur = max(3, span - c_dur)
+                durations.extend([c_dur, v_dur])
 
-    durations[-1] = max(1, total_frames - sum(durations[:-1]))
+    eos_dur = max(2, total_frames - sum(durations))
+    durations.append(eos_dur)
+
     diff = total_frames - sum(durations)
-    if diff != 0:
-        step = 1 if diff > 0 else -1
-        idx = 1
-        while diff != 0:
-            if step > 0 or durations[idx] > 1:
-                durations[idx] += step
-                diff -= step
-            idx = (idx % (len(tokens) - 2)) + 1
-
-    assert sum(durations) == total_frames
+    idx = 1
+    step = 1 if diff > 0 else -1
+    while diff != 0:
+        if step > 0 or durations[idx] > 1:
+            durations[idx] += step
+            diff -= step
+        idx = (idx + 1) % len(durations)
+    assert len(durations) == len(tokens), f"duration count mismatch: {len(durations)} vs {len(tokens)}"
+    assert sum(durations) == total_frames, f"duration sum mismatch: {sum(durations)} vs {total_frames}"
     return durations
+
+
+def quality_probe(
+    durations: list[int],
+    tokens: list[str],
+    prosody: Optional[np.ndarray] = None,
+    max_one_frame_ratio: float = 0.01,
+    min_voicing_flip_accuracy: float = 0.70,
+    max_eos_ratio: float = 0.30
+) -> QualityProbeResult:
+    """Run Quality Control (QC) Probe on alignment durations against acoustic features."""
+    total_frames = sum(durations)
+    n_tokens = len(tokens)
+    eos_ratio = durations[-1] / max(1, total_frames)
+
+    internal_durations = durations[1:-1]
+    one_frame_count = sum(d == 1 for d in internal_durations)
+    one_frame_fraction = one_frame_count / max(1, len(internal_durations))
+
+    # Voicing transition matching
+    tot_trans = 0
+    mat_trans = 0
+    if prosody is not None and prosody.ndim == 2 and prosody.shape[1] >= 2:
+        voiced_flag = prosody[:, 1]
+        cur_f = durations[0]
+        for idx in range(1, n_tokens - 1):
+            pt, ct = tokens[idx - 1], tokens[idx]
+            dur = durations[idx]
+            if (pt in VOICED_PHONES) != (ct in VOICED_PHONES):
+                tot_trans += 1
+                window = voiced_flag[max(0, cur_f - 2): min(len(voiced_flag), cur_f + 3)]
+                if len(window) > 1 and np.any(np.diff(window > 0.5) != 0):
+                    mat_trans += 1
+            cur_f += dur
+
+    voicing_flip_accuracy = (mat_trans / tot_trans) if tot_trans > 0 else 1.0
+
+    reasons = []
+    if one_frame_fraction > max_one_frame_ratio:
+        reasons.append(f"one_frame_fraction ({one_frame_fraction:.3f}) > {max_one_frame_ratio}")
+    if eos_ratio > max_eos_ratio:
+        reasons.append(f"eos_ratio ({eos_ratio:.3f}) > {max_eos_ratio}")
+    if tot_trans >= 10 and voicing_flip_accuracy < min_voicing_flip_accuracy:
+        reasons.append(f"voicing_flip_accuracy ({voicing_flip_accuracy:.3f}) < {min_voicing_flip_accuracy}")
+
+    passed = len(reasons) == 0
+    return QualityProbeResult(
+        passed=passed,
+        one_frame_fraction=one_frame_fraction,
+        voicing_flip_accuracy=voicing_flip_accuracy,
+        eos_ratio=eos_ratio,
+        total_frames=total_frames,
+        num_tokens=n_tokens,
+        reason="; ".join(reasons) if reasons else "OK"
+    )

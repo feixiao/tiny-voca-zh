@@ -1,6 +1,6 @@
 # tiny-voca-zh 训练方案与复现手册 (Training Recipe)
 
-本项目完整复现并改进了 [tiny-voca](https://github.com/n4ze3m/tiny-voca) 的端到端自监督蒸馏与物理源-滤波训练流水线，教师模型基于阿里巴巴开源的 **Qwen-TTS (Qwen3-TTS 1.7B Base)**。
+本项目完整复现并改进了 [tiny-voca](https://github.com/n4ze3m/tiny-voca) 的端到端自监督蒸馏与物理源-滤波训练流水线。推荐教师模型为阿里巴巴开源的 **Qwen3-TTS (`Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice`)**，支持在本地 Mac (MPS) 或 GPU 上直接运行；若拥有 24GB+ 显存的 GPU，也可切换为 `Qwen3-TTS-12Hz-1.7B-Base`。
 
 ```mermaid
 flowchart TD
@@ -32,14 +32,15 @@ python scripts/build_text_zh.py \
 
 ## 步骤二：使用 Qwen-TTS 教师模型合成高质量音频 (Generate Teacher Audio)
 
-原版 `tiny-voca` 的所有训练音频均是由 `Qwen/Qwen3-TTS-12Hz-1.7B-Base` 基于预先录制的参考声音样本克隆合成的：
+训练音频使用 Qwen-TTS 教师模型合成（默认 `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice`）：
 
 ```bash
 python scripts/generate_audio_qwen.py \
   --scripts data/chinese_sentences.jsonl \
   --root data/qwen_recordings \
+  --model Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice \
   --backend qwen \
-  --device cuda:0
+  --device mps
 ```
 
 ### 核心机制：

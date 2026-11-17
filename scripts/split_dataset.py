@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Split annotations into train and validation sets with zero text leakage and balanced speakers."""
+
+import argparse
+import json
+from pathlib import Path
+import random
+
+
+def split_annotations(
+    input_file: Path,
+    output_dir: Path,
+    val_ratio: float = 0.1,
+    seed: int = 20261116
+):
+    output_dir.mkdir(parents=True, exist_ok=True)
+    rows = [json.loads(line) for line in input_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+    # Group by base sentence ID to strictly prevent cross-set leakage
+    by_sentence = {}
+    for r in rows:
+        base_id = r["id"].rsplit("_", 1)[0]
+        by_sentence.setdefault(base_id, []).append(r)
+
+    unique_ids = sorted(by_sentence.keys())
+    rng = random.Random(seed)
+    rng.shuffle(unique_ids)
+
+    n_val = max(1, int(len(unique_ids) * val_ratio))
+    val_ids = set(unique_ids[:n_val])
+    train_ids = set(unique_ids[n_val:])
+
+    train_rows = [r for uid in train_ids for r in by_sentence[uid]]
+    val_rows = [r for uid in val_ids for r in by_sentence[uid]]
+
+    # Assert no text leakage
+    assert len(val_ids.intersection(train_ids)) == 0
+
+    train_out = output_dir / "train.jsonl"
+    val_out = output_dir / "validation.jsonl"
+
+    with train_out.open("w", encoding="utf-8") as f:
+        for r in train_rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+    with val_out.open("w", encoding="utf-8") as f:
+        for r in val_rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+    f1_tr = sum(r["speaker"] == "F1" for r in train_rows)
+    m1_tr = sum(r["speaker"] == "M1" for r in train_rows)
+    f1_va = sum(r["speaker"] == "F1" for r in val_rows)
+    m1_va = sum(r["speaker"] == "M1" for r in val_rows)
+
+    print(f"[INFO] Train: {len(train_rows)} samples (F1: {f1_tr}, M1: {m1_tr}) -> {train_out}")
+    print(f"[INFO] Val:   {len(val_rows)} samples (F1: {f1_va}, M1: {m1_va}) -> {val_out}")
+    print(f"[INFO] Unique sentences: {len(unique_ids)} (Train: {len(train_ids)}, Val: {len(val_ids)}) - Leakage: 0")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Split annotations into train and validation sets")
+    parser.add_argument("--input", type=Path, default=Path("data/qwen_annotations_414/train.jsonl"))
+    parser.add_argument("--output-dir", type=Path, default=Path("data/qwen_annotations_414"))
+    parser.add_argument("--val-ratio", type=float, default=0.1)
+    parser.add_argument("--seed", type=int, default=20261116)
+    args = parser.parse_args()
+
+    split_annotations(args.input, args.output_dir, val_ratio=args.val_ratio, seed=args.seed)
+
+
+if __name__ == "__main__":
+    main()

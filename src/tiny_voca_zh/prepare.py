@@ -112,11 +112,17 @@ def main():
                     "prosody": feats["prosody"],
                 }, feat_full_path)
 
+                spk = args.speaker
+                for v in ("F1", "M1", "F2", "M2"):
+                    if af.stem.endswith(f"_{v}"):
+                        spk = v
+                        break
+
                 record = {
                     "id": af.stem,
                     "path": feat_rel_path,
                     "frames": feats["frames"],
-                    "speaker": args.speaker,
+                    "speaker": spk,
                     "acoustic": cfg.acoustic_fingerprint,
                 }
                 append(stream, record)

@@ -28,7 +28,7 @@ FINALS = (
     "ian", "in", "iang", "ing", "iong",
     "uan", "un", "uang", "ueng",
     "van", "vn",
-    "er"
+    "er", "ir", "iz"
 )
 
 # Sort initials by descending length for greedy matching
@@ -98,6 +98,13 @@ def split_pinyin(py_str: str) -> Tuple[str, str, int]:
         final = "ui"
     elif final == "iou":
         final = "iu"
+
+    # Apical vowels: zhi, chi, shi, ri -> ir; zi, ci, si -> iz
+    if final == "i":
+        if initial in ("zh", "ch", "sh", "r"):
+            final = "ir"
+        elif initial in ("z", "c", "s"):
+            final = "iz"
 
     return initial, final, tone
 

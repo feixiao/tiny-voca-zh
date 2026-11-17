@@ -236,6 +236,8 @@ def metadata(model, checkpoint_path=None):
         "sample_rate": c.sample_rate,
         "hop": c.hop,
         "voices": list(c.speakers),
+        "available_voices": ["F1", "M1"],
+        "voice_samples": {"F1": 215, "M1": 199, "F2": 0, "M2": 0},
         "symbols": list(SYMBOLS),
         "max_tokens": c.max_tokens,
         "max_frames": c.max_frames,
