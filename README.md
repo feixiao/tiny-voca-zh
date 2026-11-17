@@ -116,6 +116,39 @@ python3 -m http.server -d public 8080
 
 ---
 
+## Android App (android/)
+
+`android/` 目录下是与浏览器 Demo 功能一致的**原生 Android 应用**，同样 100% 端侧离线运行：
+
+- **ONNX Runtime Android** 加载内置的 `model.onnx`（20 MB，assets 内置），在 CPU 上完成合成；
+- 汉语拼音前端（文本归一化 / 分词 / 声调与变调）**从 Web 客户端 1:1 移植为 Kotlin**，与浏览器 Demo 逐字一致，并经单元测试对照 Web 端参考输出验证；
+- Jetpack Compose 界面与 Web 页面同款：示例文本、F1/M1 发音人、0.7–1.4× 语速、实时状态、播放/重播与 RTF 统计；
+- 24 kHz 单声道音频经 `AudioTrack` 流式播放（边合成边播）。
+
+### 构建
+
+```bash
+cd android
+./gradlew assembleDebug
+# 安装到已连接的设备或模拟器：
+adb install app/build/outputs/apk/debug/app-debug.apk
+```
+
+构建需要 JDK 17–21（Gradle 8.10 尚不支持更新的 JDK）。若 Android Studio 自带 JDK 版本过新导致构建失败，请在
+**Settings → Build, Execution, Deployment → Build Tools → Gradle → Gradle JDK** 中指定 JDK 17/21
+（例如 `~/Library/Java/JavaVirtualMachines/jdk-21.0.13+9`）。
+
+### 同步模型资源
+
+模型与词典资源同步自 Web 目录，更新 Web 资源后可直接使用同步脚本：
+
+```bash
+cd android
+./copy_assets.sh
+```
+
+---
+
 ## 模型训练与流程 (Training Pipeline)
 
 详细训练手册请阅读：

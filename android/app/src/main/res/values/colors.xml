@@ -1,0 +1,18 @@
+<resources>
+    <color name="paper">#F7F4ED</color>
+    <color name="ink">#1B1915</color>
+    <color name="muted">#6D665B</color>
+    <color name="line">#DCD5C7</color>
+    <color name="panel">#FFFDF9</color>
+    <color name="accent">#C04824</color>
+    <color name="accent_ink">#FFFFFF</color>
+
+    <color name="paper_dark">#141311</color>
+    <color name="ink_dark">#EBE5D9</color>
+    <color name="muted_dark">#999183</color>
+    <color name="line_dark">#343029</color>
+    <color name="panel_dark">#1C1A17</color>
+    <color name="accent_dark">#E57342</color>
+    <color name="accent_ink_dark">#141311</color>
+    <color name="icon_bg">#171512</color>
+</resources>

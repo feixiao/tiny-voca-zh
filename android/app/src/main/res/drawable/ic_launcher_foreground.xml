@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Waveform mark from the web favicon, scaled into the 108dp adaptive safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M37.5,47.8 L37.5,60.2" android:strokeColor="#F4EFE6" android:strokeWidth="4.9" android:strokeLineCap="round" />
+    <path android:pathData="M45.8,39.5 L45.8,68.4" android:strokeColor="#F4EFE6" android:strokeWidth="4.9" android:strokeLineCap="round" />
+    <path android:pathData="M54,45.8 L54,62.2" android:strokeColor="#F4EFE6" android:strokeWidth="4.9" android:strokeLineCap="round" />
+    <path android:pathData="M62.3,35.4 L62.3,72.6" android:strokeColor="#F4EFE6" android:strokeWidth="4.9" android:strokeLineCap="round" />
+    <path android:pathData="M70.5,47.8 L70.5,60.2" android:strokeColor="#F4EFE6" android:strokeWidth="4.9" android:strokeLineCap="round" />
+</vector>

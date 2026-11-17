@@ -1,0 +1,61 @@
+<resources>
+    <string name="app_name">tiny-voca-zh</string>
+
+    <string name="badge_params">4.5M 参数</string>
+    <string name="subtitle_a">专为现代汉语打造的</string>
+    <string name="subtitle_b">超轻量级文本转语音模型</string>
+    <string name="subtitle_c">。无需后端服务器，无需繁重声码器，纯端侧 ONNX 完全离线秒级合成。</string>
+
+    <string name="ex_introduction">常规介绍</string>
+    <string name="ex_numbers">文本归一化与数字</string>
+    <string name="ex_sandhi">汉语多音与变调</string>
+    <string name="ex_poem">唐诗韵律</string>
+
+    <string name="default_text">你好！欢迎使用 tiny-voca-zh 超轻量级汉语语音合成系统。它仅有 4.5M 参数，在浏览器端完全离线运行！</string>
+    <string name="ex_numbers_text">今年是2026年，温度是25.5度，价格是一百二十元，任务完成了80%！</string>
+    <string name="ex_sandhi_text">一个好人，一天的工作，不是所有人都明白。看看我的手提包！</string>
+    <string name="ex_poem_text">春江潮水连海平，海上明月共潮生。滟滟随波千万里，何处春江无月明！</string>
+
+    <string name="voice_f1">女声 (F1)</string>
+    <string name="voice_m1">男声 (M1)</string>
+    <string name="speed_label">语速</string>
+
+    <string name="btn_initializing">正在初始化</string>
+    <string name="btn_speak">开始合成</string>
+    <string name="btn_synthesizing">合成中…</string>
+    <string name="btn_retry">重试</string>
+
+    <string name="status_loading">正在加载语音模型与拼音引擎…</string>
+    <string name="status_config">正在加载模型配置…</string>
+    <string name="status_dict">正在加载汉语拼音词典…</string>
+    <string name="status_model">正在加载已训练的语音合成模型…</string>
+    <string name="status_engine">正在初始化推理引擎…</string>
+    <string name="status_ready">就绪，点击“开始合成”发音</string>
+    <string name="status_synthesizing">正在逐句合成音频…</string>
+    <string name="status_done">合成完成</string>
+    <string name="status_error">发生错误: %1$s</string>
+
+    <string name="replay">播放</string>
+    <string name="stop">停止</string>
+    <string name="stat_duration">音频时长</string>
+    <string name="stat_elapsed">合成耗时</string>
+    <string name="stat_rtf">实时率 (RTF)</string>
+    <string name="stat_sr">采样率</string>
+
+    <string name="fact1_v">4,539,019</string>
+    <string name="fact1_l">模型参数总量 (~18MB)</string>
+    <string name="fact2_v">&gt;70x 实时率</string>
+    <string name="fact2_l">纯 CPU / 浏览器极速运行</string>
+    <string name="fact3_v">自研源-滤波合成</string>
+    <string name="fact3_l">无需庞大的 HiFi-GAN 神经声码器</string>
+    <string name="fact4_v">汉语拼音 + 变调</string>
+    <string name="fact4_l">一/不/三三连上/轻声变调规则全面支持</string>
+    <string name="fact5_v">多音字与文本规范</string>
+    <string name="fact5_l">数字、时间、百分比、货币无缝转化</string>
+    <string name="fact6_v">100% 纯客户端</string>
+    <string name="fact6_l">零数据上传，完全保护用户隐私</string>
+
+    <string name="footer_ref">参考: tiny-voca</string>
+    <string name="footer_repo">GitHub 仓库</string>
+    <string name="footer_license">遵循 Apache-2.0 开源协议。基于 FastSpeech 2、DDSP 与时变同态滤波原理设计。</string>
+</resources>

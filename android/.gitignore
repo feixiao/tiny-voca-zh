@@ -1,0 +1,8 @@
+.gradle/
+build/
+local.properties
+app/build/
+# Model weights are large; copy via scripts/copy_assets_android.sh
+app/src/main/assets/model.onnx
+.idea/
+*.iml
