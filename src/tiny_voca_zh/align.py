@@ -336,51 +336,74 @@ def align_audio_durations(
 
     voiced_flag = prosody[:, 1] if (prosody is not None and prosody.ndim == 2 and prosody.shape[1] >= 2) else None
 
-    for _, is_punct, toks in char_entries:
+    for entry_idx, (_, is_punct, toks) in enumerate(char_entries):
         if is_punct:
             if char_idx < num_text_chars:
                 next_start = aligned_intervals[char_idx]["start"]
-                gap = max(4, next_start - last_end_frame)
+                gap = max(4, min(24, next_start - last_end_frame))
             else:
                 gap = 6
             durations.append(gap)
             last_end_frame += gap
         else:
             cb = aligned_intervals[char_idx]
-            start_f = max(last_end_frame, cb["start"])
-            end_f = max(start_f + len(toks) * 2, cb["end"])
-            span = end_f - start_f
-            last_end_frame = end_f
+            start_f = last_end_frame
+            # Look ahead: if next entry is punctuation, end at cb["end"]; otherwise extend contiguously
+            has_punct_after = (entry_idx + 1 < len(char_entries)) and char_entries[entry_idx + 1][1]
+            if has_punct_after:
+                end_f = max(start_f + len(toks) * 2, cb["end"])
+            elif char_idx + 1 < num_text_chars:
+                next_cb = aligned_intervals[char_idx + 1]
+                end_f = max(start_f + len(toks) * 2, min(cb["end"], next_cb["start"]))
+            else:
+                end_f = max(start_f + len(toks) * 2, total_frames - trail_silence)
+
+            span = max(len(toks) * 2, end_f - start_f)
+            last_end_frame = start_f + span
             char_idx += 1
 
             if len(toks) == 1:
-                durations.append(max(2, span))
+                durations.append(span)
             else:
                 c_tok, _ = toks[0], toks[1]
                 if c_tok in UNVOICED_CONSONANTS:
-                    c_dur = max(2, int(span * 0.28))
+                    max_c = min(7, max(2, int(span * 0.35)))
+                    c_dur = max(2, min(int(span * 0.28), max_c))
                     if voiced_flag is not None:
-                        vf_slice = voiced_flag[start_f:end_f]
+                        vf_slice = voiced_flag[start_f:last_end_frame]
                         onsets = np.where(vf_slice > 0.5)[0]
-                        if len(onsets) > 0 and onsets[0] >= 2 and (span - onsets[0]) >= 3:
-                            c_dur = int(onsets[0])
-                    v_dur = max(3, span - c_dur)
+                        if len(onsets) > 0 and onsets[0] >= 2 and (span - onsets[0]) >= 4:
+                            c_dur = max(2, min(int(onsets[0]), max_c))
+                    v_dur = max(4, span - c_dur)
                 else:
-                    c_dur = max(2, int(span * 0.35))
-                    v_dur = max(3, span - c_dur)
+                    max_c = min(6, max(2, int(span * 0.30)))
+                    c_dur = max(2, min(int(span * 0.25), max_c))
+                    v_dur = max(4, span - c_dur)
                 durations.extend([c_dur, v_dur])
 
-    eos_dur = max(2, total_frames - sum(durations))
+    eos_dur = max(4, total_frames - sum(durations))
     durations.append(eos_dur)
 
     diff = total_frames - sum(durations)
-    idx = 1
-    step = 1 if diff > 0 else -1
+    # Prefer adjusting longer durations (vowels/pauses) rather than short consonants
+    vowel_indices = [
+        i for i, t in enumerate(tokens)
+        if t in VOICED_PHONES and i > 0 and i < len(tokens) - 1
+    ]
+    alloc_pool = vowel_indices if vowel_indices else list(range(1, len(durations) - 1))
+    p_idx = 0
     while diff != 0:
-        if step > 0 or durations[idx] > 1:
-            durations[idx] += step
-            diff -= step
-        idx = (idx + 1) % len(durations)
+        idx = alloc_pool[p_idx % len(alloc_pool)]
+        if diff > 0:
+            durations[idx] += 1
+            diff -= 1
+        elif durations[idx] > 4:
+            durations[idx] -= 1
+            diff += 1
+        p_idx += 1
+        if p_idx > len(alloc_pool) * 20:
+            durations[-1] += diff
+            break
     assert len(durations) == len(tokens), f"duration count mismatch: {len(durations)} vs {len(tokens)}"
     assert sum(durations) == total_frames, f"duration sum mismatch: {sum(durations)} vs {total_frames}"
     return durations

@@ -73,6 +73,27 @@ def test_align_audio_durations_invariants():
     assert all(d >= 1 for d in durations)
 
 
+def test_align_consonant_duration_bounds():
+    cfg = Config()
+    text = "四是四十是十，十四是十四。"
+    p = phonemize(text)
+    tokens = list(p.tokens)
+
+    # 3 seconds of synthetic audio (total ~282 frames)
+    total_samples = cfg.sample_rate * 3
+    audio = np.sin(2 * np.pi * 220 * np.arange(total_samples) / cfg.sample_rate).astype(np.float32)
+    total_frames = int(np.ceil(len(audio) / cfg.hop))
+
+    durations = align_audio_durations(audio, cfg.sample_rate, cfg.hop, tokens, text, asr_model=None)
+    assert len(durations) == len(tokens)
+    assert sum(durations) == total_frames
+
+    # Check that consonants 's' and 'sh' are bounded <= 7 frames
+    from tiny_voca_zh.text import CONSONANTS
+    for tok, dur in zip(tokens, durations):
+        if tok in CONSONANTS:
+            assert dur <= 7, f"Consonant {tok} duration {dur} exceeded maximum 7 frames!"
+
 def test_quality_probe():
     tokens = ["<bos>", "j", "in", "t", "ian", ",", "<eos>"]
     durations = [10, 8, 15, 6, 20, 12, 10]

@@ -17,8 +17,21 @@ import soundfile as sf
 import torch
 
 from tiny_voca_zh.config import Config
-from tiny_voca_zh.infer import speak, load_model
+from tiny_voca_zh.infer import speak_text, load_model
 from tiny_voca_zh.tn import normalize_text
+
+DEFAULT_GOLDEN_SENTENCES = [
+    {"id": "golden_001", "speaker": "F1", "category": "daily_greeting", "text": "你好，欢迎使用汉语超轻量级语音合成系统。"},
+    {"id": "golden_002", "speaker": "M1", "category": "daily_greeting", "text": "早上好！请问今天下午两点半的跨国视频会议准备得怎么样了？"},
+    {"id": "golden_003", "speaker": "F1", "category": "number_and_currency", "text": "这件商品原价是999元，今天限时打折只需要128元5角。"},
+    {"id": "golden_004", "speaker": "M1", "category": "date_and_percentage", "text": "截至2026年11月，公司的年营业额增长了百分之38点5。"},
+    {"id": "golden_005", "speaker": "F1", "category": "tone_sandhi_33", "text": "我们一定要保持良好的心态，彼此理解，互相鼓励。"},
+    {"id": "golden_006", "speaker": "M1", "category": "tone_sandhi_yi_bu", "text": "不是所有的事情都能一下子做完，一步一步来，一定会成功。"},
+    {"id": "golden_007", "speaker": "F1", "category": "minimal_pairs_z_zh", "text": "四是四十是十，十四是十四，四十是四十，不要把四十说成十四。"},
+    {"id": "golden_008", "speaker": "M1", "category": "minimal_pairs_n_l", "text": "蓝蓝的天空下有一头欢快的花斑奶牛正在悠闲地吃青草。"},
+    {"id": "golden_009", "speaker": "F1", "category": "technical_ai", "text": "超轻量级语音合成系统可以在现代网页浏览器中以超低延迟实时运行。"},
+    {"id": "golden_010", "speaker": "M1", "category": "prose_and_poetry", "text": "海纳百川，有容乃大；壁立千仞，无欲则刚。千里之行，始于足下。"},
+]
 
 
 def compute_cer(reference: str, hypothesis: str) -> float:
@@ -63,11 +76,15 @@ def main():
 
     # Load test sentences
     sentences = []
-    with args.test_set.open("r", encoding="utf-8") as f:
-        for line in f:
-            if line.strip():
-                sentences.append(json.loads(line))
-    print(f"[INFO] Loaded {len(sentences)} test sentences from {args.test_set}.")
+    if args.test_set.exists():
+        with args.test_set.open("r", encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    sentences.append(json.loads(line))
+        print(f"[INFO] Loaded {len(sentences)} test sentences from {args.test_set}.")
+    else:
+        sentences = list(DEFAULT_GOLDEN_SENTENCES)
+        print(f"[INFO] {args.test_set} not found; using built-in {len(sentences)} golden test sentences.")
 
     # Load ASR model if requested
     asr_model = None
@@ -94,7 +111,7 @@ def main():
         norm_ref = normalize_text(text)
 
         t0 = time.perf_counter()
-        wave, phones, _ = speak(model, text, voice=speaker)
+        wave, _ = speak_text(model, text, voice=speaker)
         synth_time = time.perf_counter() - t0
 
         audio_np = wave.cpu().numpy()
@@ -122,7 +139,6 @@ def main():
                 segments, _ = asr_model.transcribe(
                     audio_np,
                     language="zh",
-                    initial_prompt=norm_ref
                 )
                 asr_raw = "".join(s.text for s in segments)
                 asr_transcript = zhconv.convert(asr_raw, "zh-cn")

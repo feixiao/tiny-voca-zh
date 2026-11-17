@@ -36,6 +36,8 @@ features/
 data/
 *.wav
 eval_samples/
+eval_golden/
+eval_golden_fixed/
 
 # IDE
 .vscode/

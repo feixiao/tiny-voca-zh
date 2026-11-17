@@ -16,7 +16,9 @@ STEPS=2000
 GAN_START=500
 RESUME_CKPT=""
 OUTPUT_DIR=""
-
+NAME="qwen_1.7b_v3"
+CORPUS_PATH=""
+BATCH_SIZE=8
 while [[ $# -gt 0 ]]; do
   case $1 in
     --count)
@@ -39,6 +41,18 @@ while [[ $# -gt 0 ]]; do
       OUTPUT_DIR="$2"
       shift 2
       ;;
+    --name)
+      NAME="$2"
+      shift 2
+      ;;
+    --corpus)
+      CORPUS_PATH="$2"
+      shift 2
+      ;;
+    --batch-size)
+      BATCH_SIZE="$2"
+      shift 2
+      ;;
     *)
       shift
       ;;
@@ -49,16 +63,20 @@ WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$WORKSPACE_ROOT"
 
 DATA_DIR="$WORKSPACE_ROOT/data"
-SCRIPTS_FILE="$DATA_DIR/corpus_zh_${COUNT}.jsonl"
-DATASET_DIR="$DATA_DIR/qwen_synthetic_dataset"
-FEATURES_DIR="$DATA_DIR/features"
-ANNOTATIONS_DIR="$DATA_DIR/annotations"
+if [ -n "$CORPUS_PATH" ]; then
+    SCRIPTS_FILE="$CORPUS_PATH"
+else
+    SCRIPTS_FILE="$DATA_DIR/corpus_zh_${COUNT}.jsonl"
+fi
+DATASET_DIR="$DATA_DIR/${NAME}_dataset"
+FEATURES_DIR="$DATA_DIR/${NAME}_features"
+ANNOTATIONS_DIR="$DATA_DIR/${NAME}_annotations"
 if [ -n "$OUTPUT_DIR" ]; then
     RUNS_DIR="$OUTPUT_DIR"
 elif [ -n "$RESUME_CKPT" ]; then
-    RUNS_DIR="$WORKSPACE_ROOT/runs/m4max_zh_finetune"
+    RUNS_DIR="$WORKSPACE_ROOT/runs/${NAME}_finetune"
 else
-    RUNS_DIR="$WORKSPACE_ROOT/runs/m4max_zh_v1"
+    RUNS_DIR="$WORKSPACE_ROOT/runs/${NAME}"
 fi
 EXPORTS_DIR="$WORKSPACE_ROOT/weights"
 
@@ -104,6 +122,7 @@ if [ ! -f "$MANIFEST_FILE" ]; then
     $PYTHON scripts/generate_audio_qwen.py \
         --scripts "$SCRIPTS_FILE" \
         --root "$DATASET_DIR" \
+        --batch-size "$BATCH_SIZE" \
         --device "mps"
     echo "[Stage 2/5] Audio generation complete -> $MANIFEST_FILE"
 else
@@ -153,9 +172,13 @@ echo "  - Phase 2 ($GAN_START ~ $STEPS): Multi-Period & Spectrogram GAN Discrimi
 echo "  - Frame Budget: 2400 frames/batch"
 echo "----------------------------------------------------------------------"
 
+LEGACY_CKPT="$EXPORTS_DIR/tiny-voca-zh-legacy.pt"
 EXTRA_ARGS=()
 if [ -n "$RESUME_CKPT" ]; then
     EXTRA_ARGS+=(--resume "$RESUME_CKPT" --fine-tune)
+elif [ -f "$LEGACY_CKPT" ]; then
+    echo "  - Warm Start: $LEGACY_CKPT (vocoder frozen for first 2000 steps)"
+    EXTRA_ARGS+=(--legacy-warm-start "$LEGACY_CKPT" --freeze-vocoder-steps 2000)
 fi
 
 $PYTHON -m tiny_voca_zh.train \
@@ -175,29 +198,38 @@ $PYTHON -m tiny_voca_zh.train \
     --max-batch 32 \
     --save-every 200 \
     --log-every 20 \
-    "${EXTRA_ARGS[@]}"
+    ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
 
 # ------------------------------------------------------------------------------
 # Export Trained Weights to PyTorch & ONNX
 # ------------------------------------------------------------------------------
 LATEST_CKPT="$RUNS_DIR/checkpoint_latest.pt"
-ONNX_EXPORT="$EXPORTS_DIR/tiny_voca_zh.onnx"
+PT_EXPORT="$EXPORTS_DIR/tiny-voca-zh.pt"
+ONNX_EXPORT="$EXPORTS_DIR/tiny-voca-zh.onnx"
 
 echo ""
 echo "======================================================================"
 echo " Training finished! Exporting production ONNX model..."
 echo "======================================================================"
 
+cp "$LATEST_CKPT" "$PT_EXPORT"
 $PYTHON -m tiny_voca_zh.export \
-    --checkpoint "$LATEST_CKPT" \
+    --checkpoint "$PT_EXPORT" \
     --output "$ONNX_EXPORT"
 
-echo "[SUCCESS] ONNX model exported to $ONNX_EXPORT"
+echo "[SUCCESS] PyTorch & ONNX models exported to $PT_EXPORT and $ONNX_EXPORT"
 echo "Testing synthesis on Mac Studio..."
 $PYTHON -m tiny_voca_zh.infer \
-    --checkpoint "$LATEST_CKPT" \
+    --checkpoint "$PT_EXPORT" \
     --voice "F1" \
-    --text "你好！这是在苹果 Mac Studio 上从零训练完成的中文 tiny-voca。" \
+    --text "你好！欢迎使用在苹果电脑上训练完成的汉语超轻量级语音合成系统。" \
     --output "$WORKSPACE_ROOT/output_mac_studio.wav"
 
+echo ""
+echo "Running Golden Test benchmark evaluation..."
+$PYTHON scripts/evaluate.py \
+    --model "$LATEST_CKPT" \
+    --test-set "data/golden_test_set.jsonl" \
+    --output-dir "$RUNS_DIR/eval_golden"
+echo "[EVAL COMPLETE] Evaluation report saved to $RUNS_DIR/eval_golden/report.json"
 echo "Generated sample audio at $WORKSPACE_ROOT/output_mac_studio.wav"

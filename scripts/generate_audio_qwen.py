@@ -67,10 +67,10 @@ def main():
     parser.add_argument("--model", type=str, default=DEFAULT_MODEL, help="HuggingFace model ID for Qwen3-TTS")
     parser.add_argument("--references", type=Path, default=None, help="Directory containing F1.wav, M1.wav")
     parser.add_argument("--limit", type=int, default=None, help="Max scripts to process")
-    parser.add_argument("--cer-threshold", type=float, default=0.08, help="Maximum allowed Character Error Rate (default: 0.08)")
-    parser.add_argument("--backend", type=str, choices=["qwen", "edge", "auto"], default="auto")
+    parser.add_argument("--cer-threshold", type=float, default=0.12, help="Maximum allowed Character Error Rate (default: 0.12)")
     device_default = "cuda:0" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
     parser.add_argument("--device", type=str, default=device_default)
+    parser.add_argument("--batch-size", type=int, default=8, help="Batch size for audio generation (default: 8)")
     parser.add_argument("--seed", type=int, default=20261116)
     args = parser.parse_args()
 
@@ -97,9 +97,14 @@ def main():
     try:
         from qwen_tts import Qwen3TTSModel
         use_qwen = True
-        print(f"[INFO] Using Qwen3-TTS model: {args.model} on {args.device}")
+        model_target = args.model
+        ms_cache = Path.home() / ".cache/modelscope/models/Qwen--Qwen3-TTS-12Hz-1.7B-CustomVoice/snapshots/master"
+        if not Path(model_target).exists() and ms_cache.exists():
+            print(f"[INFO] Using local ModelScope snapshot: {ms_cache}")
+            model_target = str(ms_cache)
+        print(f"[INFO] Using Qwen3-TTS model: {model_target} on {args.device}")
         model = Qwen3TTSModel.from_pretrained(
-            args.model,
+            model_target,
             device_map=args.device,
             dtype=torch.float32,
         )
@@ -129,12 +134,12 @@ def main():
     print(f"Pending jobs to generate: {len(pending_jobs)} / {len(jobs)}")
 
     accepted_count = 0
-    batch_size = 4
+    batch_size = args.batch_size
     with manifest_path.open("a", encoding="utf-8") as manifest_file:
         for b_idx in range(0, len(pending_jobs), batch_size):
             batch = pending_jobs[b_idx : b_idx + batch_size]
             batch_texts = [j["row"]["text"] for j in batch]
-            batch_speakers = ["serena" if j["voice"] == "F1" else "uncle_fu" for j in batch]
+            batch_speakers = ["serena" if j["voice"] == "F1" else "dylan" for j in batch]
 
             try:
                 waves, rate = model.generate_custom_voice(
@@ -201,6 +206,7 @@ def main():
                         "id": clip_id,
                         "text": text,
                         "speaker": voice,
+                        "split": row.get("split", "train"),
                         "audio": f"audio/{clip_id}.wav",
                         "duration": round(duration, 2),
                         "cer": cer,
@@ -210,7 +216,7 @@ def main():
                     manifest_file.flush()
 
                 db.execute("INSERT OR REPLACE INTO clips(id, status, attempts, payload) VALUES(?,?,?,?)",
-                           (clip_id, status, 1, json.dumps({"cer": cer, "reasons": reasons, "teacher_model": args.model})))
+                           (clip_id, status, 1, json.dumps({"cer": cer, "reasons": reasons, "transcript": transcript if asr else None, "teacher_model": args.model})))
                 db.commit()
             done_so_far = min(b_idx + len(batch), len(pending_jobs))
             print(f"[{done_so_far}/{len(pending_jobs)}] Generated batch. Accepted in this run: {accepted_count}")

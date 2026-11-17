@@ -17,8 +17,8 @@ from .config import Config
 from .journal import append, atomic_json, file_hash, json_safe
 
 
-def extract_features(wave: np.ndarray, config: Config):
-    """Extract acoustic features from mono float32 waveform."""
+def extract_features(wave: np.ndarray, config: Config, speaker: str = "F1"):
+    """Extract acoustic features from mono float32 waveform with speaker-aware pitch tracking."""
     c = config
     if wave.ndim != 1 or not np.isfinite(wave).all() or not wave.size:
         raise ValueError("expected finite mono audio")
@@ -44,18 +44,24 @@ def extract_features(wave: np.ndarray, config: Config):
     # Frame-level RMS energy
     energy = torch.log(torch.maximum(torch.sqrt((mag[:, :frames] ** 2).mean(dim=0)), torch.tensor(1e-5)))
 
-    # Pitch tracking: simple autocorrelation or pyin if available
+    # Speaker-aware F0 tracking limits
+    is_male = speaker.upper().startswith("M")
+    f0_min = 70.0 if is_male else 130.0
+    f0_max = 250.0 if is_male else 380.0
+    ref_hz = 140.0 if is_male else 230.0
+
     try:
         import librosa
+        import scipy.signal
         f0, voiced_flag, _ = librosa.pyin(
-            wave, fmin=c.f0_min, fmax=c.f0_max, sr=c.sample_rate,
+            wave, fmin=f0_min, fmax=f0_max, sr=c.sample_rate,
             frame_length=c.n_fft, hop_length=c.hop, center=True, pad_mode="constant"
         )
-        f0 = np.nan_to_num(f0, nan=c.pitch_reference_hz)[:frames]
         voiced_flag = np.nan_to_num(voiced_flag, nan=0.0)[:frames]
+        f0_clean = scipy.signal.medfilt(np.nan_to_num(f0, nan=ref_hz), kernel_size=3)
+        f0 = np.where(voiced_flag > 0.5, f0_clean, ref_hz)[:frames]
     except Exception:
-        # Fallback: simple energy-based pitch proxy
-        f0 = np.full(frames, c.pitch_reference_hz, dtype=np.float32)
+        f0 = np.full(frames, ref_hz, dtype=np.float32)
         voiced_flag = (energy.numpy() > -6.0).astype(np.float32)
 
     log_f0 = np.log(np.maximum(f0 / c.pitch_reference_hz, 1e-4))
@@ -103,7 +109,13 @@ def main():
                     num_samples = int(len(wave) * cfg.sample_rate / sr)
                     wave = scipy.signal.resample(wave, num_samples)
 
-                feats = extract_features(wave, cfg)
+                spk = args.speaker
+                for v in ("F1", "M1", "F2", "M2"):
+                    if af.stem.endswith(f"_{v}"):
+                        spk = v
+                        break
+
+                feats = extract_features(wave, cfg, speaker=spk)
                 feat_rel_path = f"feat_{idx:06d}.pt"
                 feat_full_path = args.output / feat_rel_path
                 torch.save({
@@ -111,13 +123,6 @@ def main():
                     "mel": feats["mel"],
                     "prosody": feats["prosody"],
                 }, feat_full_path)
-
-                spk = args.speaker
-                for v in ("F1", "M1", "F2", "M2"):
-                    if af.stem.endswith(f"_{v}"):
-                        spk = v
-                        break
-
                 record = {
                     "id": af.stem,
                     "path": feat_rel_path,

@@ -52,6 +52,60 @@ def test_model_synthesize():
     assert "prosody" in info
 
 
+def test_phonetic_voicing_constraints():
+    cfg = Config()
+    model = TinyVocaZh(cfg).eval()
+    # Verify sonorants are in voiced_tokens
+    for s in ("m", "n", "l", "r", "y", "w"):
+        assert model.voiced_tokens[SYMBOL_TO_ID[s]].item() is True
+        assert model.unvoiced_tokens[SYMBOL_TO_ID[s]].item() is False
+
+    # Verify unvoiced consonants
+    for c in ("p", "t", "k", "s", "zh", "ch", "sh"):
+        assert model.unvoiced_tokens[SYMBOL_TO_ID[c]].item() is True
+        assert model.voiced_tokens[SYMBOL_TO_ID[c]].item() is False
+
+    # Run synthesize with raw negative prosody prediction
+    model.prosody_head.bias.data[1] = -10.0  # Force unvoiced logits
+    p = phonemize("你好，测试。")
+    tokens = torch.tensor([p.ids])
+    stress = torch.tensor([p.stress])
+    lengths = torch.tensor([len(p)])
+    speakers = torch.tensor([0])
+    _, _, info = model.synthesize(tokens, stress, lengths, speakers, voiced_vowels=True)
+
+    # Vowel and sonorant frames must be clamped >= 2.0
+    prosody = info["prosody"]
+    ends = info["durations"].cumsum(1)
+    frame = torch.arange(prosody.shape[1])[None]
+    owner = torch.searchsorted(ends, frame, right=True).clamp(max=tokens.shape[1] - 1)
+    is_voiced = model.voiced_tokens[tokens].gather(1, owner)
+    is_unvoiced = model.unvoiced_tokens[tokens].gather(1, owner)
+
+    assert (prosody[..., 1][is_voiced] >= 2.0).all()
+    assert (prosody[..., 1][is_unvoiced] <= -2.0).all()
+
+
+def test_pause_gate_silences_non_phone_frames():
+    cfg = Config()
+    model = TinyVocaZh(cfg).eval()
+    # Force non-phone pause tokens (<bos>, ',', '.', <eos>) to be present with 6 frames each
+    model.duration.out.bias.data[0] = 2.0
+    model.duration.out.bias.data[1] = 2.0
+
+    p = phonemize("你好，世界。")
+    tokens = torch.tensor([p.ids])
+    stress = torch.tensor([p.stress])
+    lengths = torch.tensor([len(p)])
+    speakers = torch.tensor([0])
+
+    wave, _, info = model.synthesize(tokens, stress, lengths, speakers)
+    durs = info["durations"][0]
+    bos_samples = int(durs[0].item()) * cfg.hop
+    eos_samples = int(durs[-1].item()) * cfg.hop
+    assert wave[0, :bos_samples - cfg.hop].abs().max().item() == 0.0
+    assert wave[0, -eos_samples + cfg.hop:].abs().max().item() == 0.0
+
 def test_model_speed_and_pitch():
     from tiny_voca_zh.infer import DEFAULT_WEIGHTS, load_model
     if DEFAULT_WEIGHTS.exists():

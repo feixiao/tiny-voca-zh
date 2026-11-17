@@ -183,8 +183,12 @@ class Exportable(nn.Module):
         # Prosody: pitch, voicing, energy
         prosody_hidden = m.prosody_stack(expanded, frame_mask)
         prosody = m.prosody_head(prosody_hidden)
-        vowel = m.vowel_tokens[tokens].gather(1, index)
-        voicing = torch.where(vowel, prosody[..., 1].clamp_min(2.0), prosody[..., 1])
+        phone = m.phone_tokens[tokens].gather(1, index)
+        is_voiced = m.voiced_tokens[tokens].gather(1, index)
+        is_unvoiced = m.unvoiced_tokens[tokens].gather(1, index)
+        voicing = prosody[..., 1]
+        voicing = torch.where(is_voiced, voicing.clamp_min(2.0), voicing)
+        voicing = torch.where(is_unvoiced, voicing.clamp_max(-2.0), voicing)
         voiced = (voicing > 0).to(prosody.dtype)
         mean = (prosody[..., 0] * voiced).sum(1, keepdim=True) / voiced.sum(1, keepdim=True).clamp_min(1)
         pitch = mean + (prosody[..., 0] - mean) * pitch_range
@@ -192,7 +196,13 @@ class Exportable(nn.Module):
         acoustic = m.acoustic_stack(prosody_hidden + m.prosody_projection(condition), frame_mask)
         f0 = (c.pitch_reference_hz * torch.exp(pitch + pitch_shift)).clamp(c.f0_min, c.f0_max)
 
-        return self._vocoder(acoustic, f0, total, noise), durations
+        gate = m.pause_gate(phone, acoustic.dtype)
+        if noise is None:
+            noise = torch.randn(1, c.hop * total, device=acoustic.device, dtype=acoustic.dtype)
+        else:
+            noise = noise.index_select(1, torch.arange(c.hop * total, device=acoustic.device))
+        wave = self._vocoder(acoustic, f0, total, noise * gate) * gate
+        return wave, durations
 
 
 def example_inputs(length=16):

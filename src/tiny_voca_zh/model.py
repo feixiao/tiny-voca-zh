@@ -18,7 +18,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from .config import Config
-from .text import PHONE_IDS, SYMBOL_TO_ID, VOWELS
+from .text import CONSONANTS, PHONE_IDS, SYMBOL_TO_ID, VOWELS
 
 
 class UtteranceTooLong(ValueError):
@@ -265,6 +265,16 @@ class TinyVocaZh(nn.Module):
         vowels[[SYMBOL_TO_ID[v] for v in VOWELS if SYMBOL_TO_ID[v] < c.vocab_size]] = True
         self.register_buffer("vowel_tokens", vowels, persistent=False)
 
+        voiced_phones = set(VOWELS) | {"m", "n", "l", "r", "y", "w"}
+        voiced = torch.zeros(c.vocab_size, dtype=torch.bool)
+        voiced[[SYMBOL_TO_ID[p] for p in voiced_phones if p in SYMBOL_TO_ID and SYMBOL_TO_ID[p] < c.vocab_size]] = True
+        self.register_buffer("voiced_tokens", voiced, persistent=False)
+
+        unvoiced_consonants = set(CONSONANTS) - {"m", "n", "l", "r", "y", "w"}
+        unvoiced = torch.zeros(c.vocab_size, dtype=torch.bool)
+        unvoiced[[SYMBOL_TO_ID[p] for p in unvoiced_consonants if p in SYMBOL_TO_ID and SYMBOL_TO_ID[p] < c.vocab_size]] = True
+        self.register_buffer("unvoiced_tokens", unvoiced, persistent=False)
+
     def encode(self, tokens, stress, lengths, speakers):
         if tokens.ndim != 2 or stress.shape != tokens.shape or lengths.shape != (tokens.shape[0],) or speakers.shape != lengths.shape:
             raise ValueError("expected tokens[B,N], stress[B,N], lengths[B], speakers[B]")
@@ -338,6 +348,12 @@ class TinyVocaZh(nn.Module):
         slow = slow / slow.std().clamp_min(1e-6)
         return ((2 * slow + fast) / (5 ** 0.5) * semitones * math.log(2) / 12).to(device)
 
+    def pause_gate(self, phone, dtype):
+        hop = self.config.hop
+        active = F.max_pool1d(F.pad(phone.to(dtype)[:, None], (1, 0)), kernel_size=2, stride=1)
+        gate = active[..., None].expand(-1, -1, -1, hop).reshape(phone.shape[0], 1, phone.shape[1] * hop)
+        return F.avg_pool1d(F.pad(gate, (hop // 2, hop // 2), mode="replicate"), kernel_size=hop + 1, stride=1)[:, 0]
+
     @torch.inference_mode()
     def synthesize(
         self,
@@ -360,17 +376,21 @@ class TinyVocaZh(nn.Module):
         frames, frame_mask, frame_lengths = self.expand(hidden, durations, mask, speakers)
         prosody_hidden, prosody = self.predict_prosody(frames, frame_mask)
 
+        ends = durations.cumsum(1)
+        frame = torch.arange(frames.shape[1], device=tokens.device)[None].expand(len(lengths), -1).contiguous()
+        owner = torch.searchsorted(ends, frame, right=True).clamp(max=tokens.shape[1] - 1)
+        phone = self.phone_tokens[tokens].gather(1, owner) & frame_mask
         if voiced_vowels:
-            ends = durations.cumsum(1)
-            frame = torch.arange(frames.shape[1], device=tokens.device)[None].expand(len(lengths), -1).contiguous()
-            owner = torch.searchsorted(ends, frame, right=True).clamp(max=tokens.shape[1] - 1)
-            vowel = self.vowel_tokens[tokens].gather(1, owner) & frame_mask
+            is_voiced = self.voiced_tokens[tokens].gather(1, owner) & frame_mask
+            is_unvoiced = self.unvoiced_tokens[tokens].gather(1, owner) & frame_mask
+            v_logit = prosody[..., 1]
+            v_logit = torch.where(is_voiced, v_logit.clamp_min(2.0), v_logit)
+            v_logit = torch.where(is_unvoiced, v_logit.clamp_max(-2.0), v_logit)
             prosody = torch.cat((
                 prosody[..., :1],
-                torch.where(vowel, prosody[..., 1].clamp_min(2.0), prosody[..., 1])[..., None],
+                v_logit[..., None],
                 prosody[..., 2:]
             ), dim=-1)
-
         prosody = self.widen_pitch(prosody, frame_mask, pitch_range)
         acoustic = self.decode(prosody_hidden, self.hard_prosody(prosody), frame_mask)
 
@@ -383,7 +403,8 @@ class TinyVocaZh(nn.Module):
         if pitch_jitter > 0:
             pitch = pitch + self.pitch_wobble(pitch.shape, pitch_jitter, seed, pitch.device)
 
-        wave = self.vocoder(acoustic, self.frequency(pitch), frame_lengths, noise=noise.to(hidden.device))
+        gate = self.pause_gate(phone, hidden.dtype)
+        wave = self.vocoder(acoustic, self.frequency(pitch), frame_lengths, noise=noise.to(hidden.device) * gate) * gate
         return wave, frame_lengths * self.config.hop, {
             "durations": durations,
             "prosody": prosody,
