@@ -1,6 +1,6 @@
 # tiny-voca-zh 训练方案与复现手册 (Training Recipe)
 
-本项目完整复现并改进了 [tiny-voca](https://github.com/n4ze3m/tiny-voca) 的端到端自监督蒸馏与物理源-滤波训练流水线。推荐教师模型为阿里巴巴开源的 **Qwen3-TTS (`Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice`)**，支持在本地 Mac (MPS) 或 GPU 上直接运行；若拥有 24GB+ 显存的 GPU，也可切换为 `Qwen3-TTS-12Hz-1.7B-Base`。
+本项目完整复现并改进了 [tiny-voca](https://github.com/n4ze3m/tiny-voca) 的端到端自监督蒸馏与物理源-滤波训练流水线。默认推荐教师模型为阿里巴巴开源旗舰级 **Qwen3-TTS (`Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`)**，专为 Mac Studio（统一内存 24GB+ / 128GB）与高性能 GPU 定制，音质极其稳定自然。
 
 ```mermaid
 flowchart TD
@@ -32,13 +32,13 @@ python scripts/build_text_zh.py \
 
 ## 步骤二：使用 Qwen-TTS 教师模型合成高质量音频 (Generate Teacher Audio)
 
-训练音频使用 Qwen-TTS 教师模型合成（默认 `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice`）：
+训练音频使用 Qwen-TTS 教师模型合成（默认 `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`）：
 
 ```bash
 python scripts/generate_audio_qwen.py \
   --scripts data/chinese_sentences.jsonl \
   --root data/qwen_recordings \
-  --model Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice \
+  --model Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice \
   --backend qwen \
   --device mps
 ```
@@ -81,6 +81,33 @@ python -m tiny_voca_zh.annotate \
 ```
 
 生成供训练使用的 `annotations/train.jsonl` 与 `annotations/annotations.json`。
+
+---
+
+## 迁移微调旧 IPA 底座（Legacy Warm Start）
+
+旧版 `tiny-voca-zh-legacy.pt` 使用 76 个 IPA token、3 档重音和 F2/M2 说话人嵌入，不能作为当前中文前端的普通 `--resume` 检查点。使用 `--legacy-warm-start` 时，训练器会加载所有形状兼容的共享层；将中文 token embedding 初始化为对应 IPA 行的均值；将 6 个声调映射至旧 3 档重音；并把 F1/M1 的说话人嵌入初始化为旧 F2/M2。
+
+先冻结继承的 SourceFilter 声码器，再逐步解冻：
+
+```bash
+python -m tiny_voca_zh.train \
+  --train data/qwen_annotations_414/train.jsonl \
+  --validation data/qwen_annotations_414/validation.jsonl \
+  --output runs/legacy_warm_start_374 \
+  --legacy-warm-start weights/tiny-voca-zh-legacy.pt \
+  --freeze-vocoder-steps 200 \
+  --teacher-hold 200 \
+  --teacher-ramp 1200 \
+  --teacher-final 0.0 \
+  --steps 3000 \
+  --lr 8e-5 \
+  --warmup 150 \
+  --half-life 4000 \
+  --gan-start 1500
+```
+
+这只是迁移可行性实验，不是自然中文质量承诺。比较该运行与随机初始化基线时，应固定训练/验证划分、未见文本和 ASR CER；不可信的时长标注必须先修复并重新生成。
 
 ---
 

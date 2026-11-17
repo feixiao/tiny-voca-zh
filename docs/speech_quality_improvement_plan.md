@@ -74,7 +74,7 @@ flowchart TD
    - [infer.py](file:///Users/fx/wk/github/tiny-voca-zh/src/tiny_voca_zh/infer.py) 仅允许 F1 与 M1；对 F2/M2 请求抛出明确异常，禁止回退到未训练随机向量。
    - 同步 Web 端 [worker.js](file:///Users/fx/wk/github/tiny-voca-zh/web/public/worker.js) 与 [index.html](file:///Users/fx/wk/github/tiny-voca-zh/web/public/index.html)，移除未训练选项。
 2. **统一教师模型规格**：
-   - 脚本 [generate_audio_qwen.py](file:///Users/fx/wk/github/tiny-voca-zh/scripts/generate_audio_qwen.py) 统一锁定为 `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice`（兼顾 Mac 本地蒸馏与云端加速）。
+   - 脚本 [generate_audio_qwen.py](file:///Users/fx/wk/github/tiny-voca-zh/scripts/generate_audio_qwen.py) 统一默认升级为 `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`（充分释放 Mac Studio 128GB 内存高保真教师音质）。
    - 文档 [training_recipe.md](file:///Users/fx/wk/github/tiny-voca-zh/docs/training_recipe.md) 与 [mac_studio_training_guide.md](file:///Users/fx/wk/github/tiny-voca-zh/docs/mac_studio_training_guide.md) 全面纠偏。
 
 #### 验收指标

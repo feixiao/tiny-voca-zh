@@ -1,7 +1,9 @@
 import torch
 from tiny_voca_zh.config import Config
 from tiny_voca_zh.model import TinyVocaZh, pulse_train, filtered, cepstrum_response
-from tiny_voca_zh.text import phonemize
+from tiny_voca_zh.text import SYMBOL_TO_ID, phonemize
+from tiny_voca_zh.warm_start import LEGACY_IPA_SOURCES, apply_legacy_warm_start, set_vocoder_trainable
+from tiny_voca_zh.train import TrainingSystem
 
 
 def test_model_parameters():
@@ -70,3 +72,72 @@ def test_model_speed_and_pitch():
     assert len_fast < len_slow
     assert torch.isfinite(wave_fast).all()
     assert torch.isfinite(wave_slow).all()
+
+def test_legacy_warm_start_seeds_changed_embeddings_and_vocoder():
+    symbols = ["<pad>", "<bos>", "<eos>", "<sp>", "<unk>", ",", ".", "?", "!", ";", ":", '"', "'", "(", ")", "—", "…"]
+    symbols.extend(sorted({ipa for source in LEGACY_IPA_SOURCES.values() for ipa in source}))
+    legacy = TinyVocaZh(Config(vocab_size=len(symbols), num_stress=3, speakers=("F2", "M2")))
+    legacy_ids = {symbol: index for index, symbol in enumerate(symbols)}
+    with torch.no_grad():
+        legacy.tokens.weight.copy_(torch.arange(len(symbols), dtype=torch.float32)[:, None].expand_as(legacy.tokens.weight))
+        legacy.stress.weight.copy_(torch.arange(3, dtype=torch.float32)[:, None].expand_as(legacy.stress.weight))
+        legacy.voices.weight.copy_(torch.tensor([[10.0], [20.0]]).expand_as(legacy.voices.weight))
+        legacy.frame_voices.weight.copy_(torch.tensor([[30.0], [40.0]]).expand_as(legacy.frame_voices.weight))
+
+    target = TinyVocaZh(Config())
+    report = apply_legacy_warm_start(target, {
+        "config": {"speakers": ("F2", "M2")},
+        "frontend": {"symbols": symbols},
+        "model": legacy.state_dict(),
+    })
+
+    assert report.token_rows == len(target.tokens.weight)
+    assert torch.equal(target.tokens.weight[SYMBOL_TO_ID["b"]], legacy.tokens.weight[legacy_ids["b"]])
+    assert torch.equal(target.tokens.weight[SYMBOL_TO_ID["ian"]], legacy.tokens.weight[[legacy_ids["j"], legacy_ids["ɛ"], legacy_ids["n"]]].mean(0))
+    assert torch.equal(target.tokens.weight[SYMBOL_TO_ID["ir"]], legacy.tokens.weight[legacy_ids["ᵻ"]])
+    assert torch.equal(target.stress.weight[4], legacy.stress.weight[1])
+    assert torch.equal(target.stress.weight[3], legacy.stress.weight[2])
+    assert torch.equal(target.voices.weight[0], legacy.voices.weight[0])
+    assert torch.equal(target.frame_voices.weight[1], legacy.frame_voices.weight[1])
+    assert torch.equal(target.vocoder.harmonic.weight, legacy.vocoder.harmonic.weight)
+
+    set_vocoder_trainable(target, False)
+    assert not any(parameter.requires_grad for parameter in target.vocoder.parameters())
+    set_vocoder_trainable(target, True)
+    assert all(parameter.requires_grad for parameter in target.vocoder.parameters())
+
+def test_vocoder_uses_predicted_pitch_without_teacher_forcing():
+    class PitchRecorder(torch.nn.Module):
+        def __init__(self, hop):
+            super().__init__()
+            self.hop = hop
+            self.f0 = None
+
+        def forward(self, hidden, f0, lengths, noise=None, phase=None):
+            self.f0 = f0.detach().clone()
+            return hidden[..., 0].repeat_interleave(self.hop, dim=1) * 0
+
+    system = TrainingSystem(Config()).eval()
+    recorder = PitchRecorder(system.model.config.hop)
+    system.model.vocoder = recorder
+    frames = 5
+    batch = {
+        "tokens": torch.tensor([[SYMBOL_TO_ID["<bos>"], SYMBOL_TO_ID["a"], SYMBOL_TO_ID["<eos>"]]]),
+        "stress": torch.zeros(1, 3, dtype=torch.long),
+        "token_lengths": torch.tensor([3]),
+        "speakers": torch.tensor([0]),
+        "durations": torch.tensor([[1, 3, 1]]),
+        "prosody": torch.tensor([[[0.4, 1.0, 0.0]] * frames]),
+        "pitch_trusted": torch.ones(1, frames),
+        "mel": torch.zeros(1, frames, system.model.config.n_mels),
+        "wave": torch.zeros(1, frames * system.model.config.hop),
+    }
+
+    with torch.no_grad():
+        hidden, mask = system.model.encode(batch["tokens"], batch["stress"], batch["token_lengths"], batch["speakers"])
+        expanded, frame_mask, _ = system.model.expand(hidden, batch["durations"], mask, batch["speakers"])
+        _, prediction = system.model.predict_prosody(expanded, frame_mask)
+        expected = system.model.frequency(prediction[..., 0])
+
+    system.objective(batch, teacher_probability=0.0, random_phase=False)
+    assert torch.allclose(recorder.f0, expected)

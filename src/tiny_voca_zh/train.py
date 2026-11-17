@@ -16,6 +16,7 @@ from .data import AnnotatedDataset, BucketSampler, collate
 from .losses import Discriminators, SpectralLoss, discriminator_loss, generator_gan_loss, masked_mean
 from .model import TinyVocaZh
 from .text import frontend_fingerprint, frontend_identity
+from .warm_start import load_legacy_warm_start, set_vocoder_trainable
 
 WEIGHTS = {
     "duration": 1.0,
@@ -70,14 +71,16 @@ class TrainingSystem(nn.Module):
         energy = masked_mean((prediction[..., 2] - target[..., 2]).abs(), frame_mask)
 
         teacher = torch.rand(len(lengths), device=lengths.device) < teacher_probability
-        condition = torch.where(teacher[:, None, None], target, m.hard_prosody(prediction.detach()))
+        predicted_condition = m.hard_prosody(prediction.detach())
+        condition = torch.where(teacher[:, None, None], target, predicted_condition)
         acoustic = m.decode(prosody_hidden, condition.to(prosody_hidden.dtype), frame_mask)
 
         mel_target = (batch["mel"] - c.mel_mean) / c.mel_scale
         mel_head = masked_mean((self.mel_head(acoustic).float() - mel_target).abs().mean(-1), frame_mask)
 
         phase = 2 * math.pi * torch.rand(len(lengths), device=lengths.device) if random_phase else None
-        wave = m.vocoder(acoustic, m.frequency(target[..., 0]), lengths, phase=phase)
+        source_pitch = torch.where(teacher[:, None], target[..., 0], prediction[..., 0].detach())
+        wave = m.vocoder(acoustic, m.frequency(source_pitch), lengths, phase=phase)
         stft, mel = self.spectral(wave, batch["wave"], lengths * c.hop)
 
         terms = dict(
@@ -172,7 +175,11 @@ def generate_listening_samples(model, output_dir, step):
     import soundfile as sf
     for voice, text in VALIDATION_SENTENCES:
         try:
+            was_training = model.training
+            model.eval()
             wave, _, _ = speak(model, text, voice=voice)
+            if was_training:
+                model.train()
             sample_path = samples_dir / f"step_{step:06d}_{voice}.wav"
             sf.write(str(sample_path), wave.numpy(), model.config.sample_rate)
         except Exception as e:
@@ -197,8 +204,10 @@ def main():
     parser.add_argument("--save-every", type=int, default=5000, help="Checkpoint interval")
     parser.add_argument("--eval-every", type=int, default=1000, help="Validation eval and sample interval")
     parser.add_argument("--device", type=str, default="auto", help="Device: cuda, mps, cpu, or auto")
-    parser.add_argument("--resume", type=Path, default=None, help="Path to checkpoint to resume or fine-tune from")
+    parser.add_argument("--resume", type=Path, default=None, help="Path to a compatible current-format checkpoint")
     parser.add_argument("--fine-tune", action="store_true", help="Reset step counter to 1 for fine-tuning")
+    parser.add_argument("--legacy-warm-start", type=Path, default=None, help="Legacy IPA checkpoint to transfer into the native Chinese frontend")
+    parser.add_argument("--freeze-vocoder-steps", type=int, default=0, help="Freeze inherited SourceFilter vocoder for initial steps")
     parser.add_argument("--seed", type=int, default=20261116)
     args = parser.parse_args()
 
@@ -211,6 +220,11 @@ def main():
             device = "cpu"
     else:
         device = args.device
+
+    if args.resume and args.legacy_warm_start:
+        parser.error("--resume and --legacy-warm-start are mutually exclusive")
+    if args.freeze_vocoder_steps < 0:
+        parser.error("--freeze-vocoder-steps must be non-negative")
 
     torch.manual_seed(args.seed)
     args.output.mkdir(parents=True, exist_ok=True)
@@ -236,9 +250,19 @@ def main():
     critics = Discriminators().to(device)
 
     start_step = 1
-    if args.resume and args.resume.exists():
+    if args.legacy_warm_start:
+        report = load_legacy_warm_start(system.model, args.legacy_warm_start)
+        print(
+            f"[INFO] Legacy warm start loaded from {report.source}: "
+            f"{report.copied_tensors} compatible tensors / {report.copied_parameters} parameters; "
+            f"{report.token_rows} native token embeddings seeded from IPA."
+        )
+        if args.freeze_vocoder_steps:
+            set_vocoder_trainable(system.model, False)
+            print(f"[INFO] SourceFilter vocoder frozen through step {args.freeze_vocoder_steps}.")
+    elif args.resume and args.resume.exists():
         print(f"[INFO] Loading checkpoint from {args.resume}")
-        ckpt = torch.load(args.resume, map_location="cpu")
+        ckpt = torch.load(args.resume, map_location="cpu", weights_only=True)
         pretrained_dict = ckpt.get("model", ckpt)
         model_dict = system.model.state_dict()
         filtered = {}
@@ -257,7 +281,6 @@ def main():
             print(f"[INFO] Resuming training from step {start_step}")
         else:
             print(f"[INFO] Fine-tuning from pretrained checkpoint weights starting at step 1")
-
     optimizer = torch.optim.AdamW(system.parameters(), lr=args.lr, betas=(0.8, 0.99), eps=1e-8, weight_decay=1e-2)
     critic_optimizer = torch.optim.AdamW(critics.parameters(), lr=args.lr, betas=(0.8, 0.99), eps=1e-8, weight_decay=1e-2)
 
@@ -274,6 +297,10 @@ def main():
             pg["lr"] = step_lr
         for pg in critic_optimizer.param_groups:
             pg["lr"] = step_lr
+
+        if args.legacy_warm_start and args.freeze_vocoder_steps and step == args.freeze_vocoder_steps + 1:
+            set_vocoder_trainable(system.model, True)
+            print(f"[INFO] SourceFilter vocoder unfrozen at step {step}.")
 
         tp = teacher_probability(step, hold=args.teacher_hold, ramp=args.teacher_ramp, final=args.teacher_final)
 

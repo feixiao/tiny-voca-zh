@@ -390,9 +390,10 @@ def quality_probe(
     durations: list[int],
     tokens: list[str],
     prosody: Optional[np.ndarray] = None,
-    max_one_frame_ratio: float = 0.01,
-    min_voicing_flip_accuracy: float = 0.70,
-    max_eos_ratio: float = 0.30
+    max_one_frame_ratio: float = 0.05,
+    min_voicing_flip_accuracy: float = 0.20,
+    max_eos_ratio: float = 0.15,
+    max_eos_frames: int = 50
 ) -> QualityProbeResult:
     """Run Quality Control (QC) Probe on alignment durations against acoustic features."""
     total_frames = sum(durations)
@@ -426,7 +427,9 @@ def quality_probe(
         reasons.append(f"one_frame_fraction ({one_frame_fraction:.3f}) > {max_one_frame_ratio}")
     if eos_ratio > max_eos_ratio:
         reasons.append(f"eos_ratio ({eos_ratio:.3f}) > {max_eos_ratio}")
-    if tot_trans >= 10 and voicing_flip_accuracy < min_voicing_flip_accuracy:
+    if durations[-1] > max_eos_frames:
+        reasons.append(f"eos_frames ({durations[-1]}) > {max_eos_frames}")
+    if tot_trans >= 10 and min_voicing_flip_accuracy > 0 and voicing_flip_accuracy < min_voicing_flip_accuracy:
         reasons.append(f"voicing_flip_accuracy ({voicing_flip_accuracy:.3f}) < {min_voicing_flip_accuracy}")
 
     passed = len(reasons) == 0

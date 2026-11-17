@@ -19,7 +19,7 @@ import numpy as np
 import soundfile as sf
 import torch
 
-DEFAULT_MODEL = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+DEFAULT_MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
 BATCH = 8
 
 

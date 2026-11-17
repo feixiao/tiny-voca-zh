@@ -5,6 +5,7 @@ spoken Chinese characters.
 """
 
 import re
+import zhconv
 
 DIGITS = {
     "0": "零", "1": "一", "2": "二", "3": "三", "4": "四",
@@ -158,9 +159,10 @@ def normalize_punctuation(text: str) -> str:
 
 
 def normalize_text(text: str) -> str:
-    """Full text normalization pipeline for Chinese TTS."""
+    """Full text normalization pipeline for Chinese TTS (standard Simplified Chinese)."""
     if not text:
         return ""
+    text = zhconv.convert(text, "zh-cn")
     text = normalize_numbers(text)
     text = normalize_punctuation(text)
     return text

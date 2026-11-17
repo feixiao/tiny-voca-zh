@@ -7,7 +7,7 @@
 - Apple Silicon Mac（`arm64`）且 PyTorch 可用 MPS；Mac Studio 只是推荐硬件，不是流程的前提。
 - 使用 Python 3.10+，并在仓库根目录创建 `.venv`。`scripts/train_mac_studio.sh` 固定调用 `.venv/bin/python`。
 - 基础与导出依赖：`uv pip install -e ".[dev]"`。
-- 教师数据流程还直接导入 `qwen_tts`、`faster_whisper`、`librosa`、`scipy` 和 `zhconv`。当前项目元数据未声明这些依赖，需单独安装；`qwen_tts` 还会下载 `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice`，因此首次运行需要网络、模型访问权限与足够缓存空间。
+- 教师数据流程还直接导入 `qwen_tts`、`faster_whisper`、`librosa`、`scipy` 和 `zhconv`。当前项目元数据未声明这些依赖，需单独安装；`qwen_tts` 默认加载旗舰级教师模型 `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`，专为 Mac Studio（128GB/24GB+ 统一内存）打造，首次运行会自动从 HuggingFace 缓存模型（约 3.5GB 权重）。
 
 ```bash
 uv pip install qwen-tts faster-whisper librosa scipy zhconv
