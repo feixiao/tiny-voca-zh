@@ -58,6 +58,7 @@ fun TtsScreen(
     onSpeak: () -> Unit,
     onReplay: () -> Unit,
     onStop: () -> Unit,
+    onVoiceChange: (String) -> Unit,
     onOpenLink: (String) -> Unit
 ) {
     val palette = LocalPalette.current
@@ -143,7 +144,7 @@ fun TtsScreen(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    VoiceSelector(palette, ui)
+                    VoiceSelector(palette, ui, onVoiceChange)
                     SpeedControl(palette, ui)
                 }
                 SpeakButton(palette, ui, onSpeak)
@@ -292,7 +293,11 @@ private fun DividerLine(palette: com.fx.tinyvocazh.theme.TtsPalette) {
 }
 
 @Composable
-private fun VoiceSelector(palette: com.fx.tinyvocazh.theme.TtsPalette, ui: UiState) {
+private fun VoiceSelector(
+    palette: com.fx.tinyvocazh.theme.TtsPalette,
+    ui: UiState,
+    onVoiceChange: (String) -> Unit
+) {
     val options = listOf("F1" to stringResource(R.string.voice_f1), "M1" to stringResource(R.string.voice_m1))
     Row(modifier = Modifier.border(1.dp, palette.line, RoundedCornerShape(8.dp))) {
         for ((name, label) in options) {
@@ -300,7 +305,7 @@ private fun VoiceSelector(palette: com.fx.tinyvocazh.theme.TtsPalette, ui: UiSta
             Box(
                 modifier = Modifier
                     .background(if (checked) palette.paper else Color.Transparent)
-                    .clickable { ui.voice = name }
+                    .clickable { onVoiceChange(name) }
                     .padding(horizontal = 14.dp, vertical = 7.dp)
             ) {
                 Text(

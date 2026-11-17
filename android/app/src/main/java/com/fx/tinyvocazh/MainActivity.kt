@@ -19,8 +19,10 @@ import com.fx.tinyvocazh.ui.UiPhase
 import com.fx.tinyvocazh.ui.UiState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -30,6 +32,7 @@ class MainActivity : ComponentActivity() {
     private val main = Handler(Looper.getMainLooper())
     private var engine: TtsEngine? = null
     private var player: AudioPlayer? = null
+    private var synthJob: Job? = null
     val ui = UiState()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,6 +46,7 @@ class MainActivity : ComponentActivity() {
                     onSpeak = ::speak,
                     onReplay = ::replay,
                     onStop = ::stopAudio,
+                    onVoiceChange = ::setVoice,
                     onOpenLink = ::openLink
                 )
             }
@@ -74,7 +78,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    fun setVoice(voice: String) {
+        if (ui.voice == voice) return
+        stopAudio()
+        ui.voice = voice
+        ui.result = null
+        if (ui.phase == UiPhase.Done) {
+            ui.phase = UiPhase.Ready
+            ui.statusText = getString(R.string.status_ready)
+        }
+    }
+
     fun speak() {
+        stopAudio()
         val e = engine ?: return
         val text = ui.text.trim()
         if (text.isEmpty()) return
@@ -92,16 +108,20 @@ class MainActivity : ComponentActivity() {
         ui.phase = UiPhase.Synthesizing
         ui.statusText = getString(R.string.status_synthesizing)
 
-        scope.launch(Dispatchers.Default) {
+        synthJob = scope.launch(Dispatchers.Default) {
             val audioList = ArrayList<FloatArray>(sentences.size)
             var total = 0
             val t0 = System.nanoTime()
             for (s in sentences) {
+                if (!coroutineContext.isActive) break
                 val audio = e.synthesizeSentence(s, voiceIdx, speed, 0f, 1f) ?: continue
+                if (!coroutineContext.isActive) break
                 audioList.add(audio)
                 total += audio.size
                 p.add(audio)
             }
+            if (!coroutineContext.isActive) return@launch
+            p.end()
             val elapsed = ((System.nanoTime() - t0) / 1e9).toFloat()
             val merged = FloatArray(total)
             var offset = 0
@@ -125,6 +145,8 @@ class MainActivity : ComponentActivity() {
     }
 
     fun replay() {
+        synthJob?.cancel()
+        synthJob = null
         val r = ui.result ?: return
         val p = player ?: return
         p.begin()
@@ -133,8 +155,14 @@ class MainActivity : ComponentActivity() {
     }
 
     fun stopAudio() {
+        synthJob?.cancel()
+        synthJob = null
         player?.stop()
         ui.playing = false
+        if (ui.phase == UiPhase.Synthesizing) {
+            ui.phase = UiPhase.Ready
+            ui.statusText = getString(R.string.status_ready)
+        }
     }
 
     private fun openLink(url: String) {
@@ -146,6 +174,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        synthJob?.cancel()
+        synthJob = null
         scope.cancel()
         player?.stop()
         engine?.close()
