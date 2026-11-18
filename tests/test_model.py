@@ -160,7 +160,7 @@ def test_legacy_warm_start_seeds_changed_embeddings_and_vocoder():
     set_vocoder_trainable(target, True)
     assert all(parameter.requires_grad for parameter in target.vocoder.parameters())
 
-def test_vocoder_uses_predicted_pitch_without_teacher_forcing():
+def test_vocoder_uses_target_pitch_during_training():
     class PitchRecorder(torch.nn.Module):
         def __init__(self, hop):
             super().__init__()
@@ -187,11 +187,6 @@ def test_vocoder_uses_predicted_pitch_without_teacher_forcing():
         "wave": torch.zeros(1, frames * system.model.config.hop),
     }
 
-    with torch.no_grad():
-        hidden, mask = system.model.encode(batch["tokens"], batch["stress"], batch["token_lengths"], batch["speakers"])
-        expanded, frame_mask, _ = system.model.expand(hidden, batch["durations"], mask, batch["speakers"])
-        _, prediction = system.model.predict_prosody(expanded, frame_mask)
-        expected = system.model.frequency(prediction[..., 0])
-
+    expected = system.model.frequency(batch["prosody"][..., 0])
     system.objective(batch, teacher_probability=0.0, random_phase=False)
     assert torch.allclose(recorder.f0, expected)

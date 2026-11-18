@@ -87,7 +87,8 @@ def main():
     try:
         from .asr import load_asr
         print("[INFO] Initializing unified prompt-free ASR (Paraformer-zh) for phoneme forced alignment...")
-        asr = load_asr(backend="paraformer", device="cpu")
+        align_dev = "mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu")
+        asr = load_asr(backend="paraformer", device=align_dev)
     except Exception as e:
         print(f"[WARNING] ASR not available for alignment ({e}), using energy/fallback weighting.")
     counts = {sp: {"accepted": 0, "rejected": 0} for sp in target_splits}

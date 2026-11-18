@@ -46,9 +46,9 @@ def extract_features(wave: np.ndarray, config: Config, speaker: str = "F1"):
 
     # Speaker-aware F0 tracking limits and HMM voicing sensitivity
     is_male = speaker.upper().startswith("M")
-    f0_min = 55.0 if is_male else 110.0
-    f0_max = 280.0 if is_male else 400.0
-    ref_hz = 150.0 if is_male else 230.0
+    f0_min = 60.0 if is_male else 120.0
+    f0_max = 185.0 if is_male else 380.0
+    ref_hz = 125.0 if is_male else 220.0
     pyin_frame_length = 2048 if is_male else c.n_fft
 
     energy_np = energy.numpy()[:frames]
@@ -132,6 +132,36 @@ def _resolve_manifest_items(manifest_path: Path, inputs: list[Path]) -> list[tup
             items.append((audio_path, clip_id, spk))
     return items
 
+def _process_one(item: tuple) -> dict | None:
+    idx, af, clip_id, spk, out_dir, cfg = item
+    try:
+        wave, sr = sf.read(str(af))
+        if wave.ndim > 1:
+            wave = wave.mean(axis=-1)
+        if sr != cfg.sample_rate:
+            import scipy.signal
+            num_samples = int(len(wave) * cfg.sample_rate / sr)
+            wave = scipy.signal.resample(wave, num_samples)
+
+        feats = extract_features(wave, cfg, speaker=spk)
+        feat_rel_path = f"feat_{idx:06d}.pt"
+        feat_full_path = out_dir / feat_rel_path
+        torch.save({
+            "wave": feats["wave"],
+            "mel": feats["mel"],
+            "prosody": feats["prosody"],
+        }, feat_full_path)
+        return {
+            "id": clip_id,
+            "path": feat_rel_path,
+            "frames": feats["frames"],
+            "speaker": spk,
+            "acoustic": cfg.acoustic_fingerprint,
+        }
+    except Exception as e:
+        print(f"Error processing {af}: {e}")
+        return None
+
 
 def main():
     parser = argparse.ArgumentParser(description="Prepare acoustic features for tiny-voca-zh")
@@ -167,38 +197,19 @@ def main():
             work_items.append((af, af.stem, spk))
 
     print(f"Found {len(work_items)} audio files to process.")
+    jobs = [(idx, af, clip_id, spk, args.output, cfg) for idx, (af, clip_id, spk) in enumerate(work_items)]
+    max_workers = min(os.cpu_count() or 4, 16)
+    from concurrent.futures import ProcessPoolExecutor
+    print(f"Extracting features across {max_workers} worker processes...")
+    with ProcessPoolExecutor(max_workers=max_workers) as pool:
+        results = list(pool.map(_process_one, jobs, chunksize=16))
+
     written = 0
     with out_manifest.open("w", encoding="utf-8") as stream:
-        for idx, (af, clip_id, spk) in enumerate(work_items):
-            try:
-                wave, sr = sf.read(str(af))
-                if wave.ndim > 1:
-                    wave = wave.mean(axis=-1)
-                if sr != cfg.sample_rate:
-                    import scipy.signal
-                    num_samples = int(len(wave) * cfg.sample_rate / sr)
-                    wave = scipy.signal.resample(wave, num_samples)
-
-                feats = extract_features(wave, cfg, speaker=spk)
-                feat_rel_path = f"feat_{idx:06d}.pt"
-                feat_full_path = args.output / feat_rel_path
-                torch.save({
-                    "wave": feats["wave"],
-                    "mel": feats["mel"],
-                    "prosody": feats["prosody"],
-                }, feat_full_path)
-                record = {
-                    "id": clip_id,
-                    "path": feat_rel_path,
-                    "frames": feats["frames"],
-                    "speaker": spk,
-                    "acoustic": cfg.acoustic_fingerprint,
-                }
-                append(stream, record)
+        for r in results:
+            if r is not None:
+                append(stream, r)
                 written += 1
-            except Exception as e:
-                print(f"Error processing {af}: {e}")
-
     atomic_json(args.output / "preparation.json", {
         "complete": True,
         "count": written,

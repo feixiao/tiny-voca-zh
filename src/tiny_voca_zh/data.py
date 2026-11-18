@@ -35,7 +35,7 @@ def continuous_pitch(pitch, voiced, default=0.0, window=5, tolerance=0.45):
 class AnnotatedDataset:
     """Dataset of annotated Mandarin Chinese utterances."""
 
-    def __init__(self, manifest, config: Config, acoustic_root=None, cache=True, voiced_vowels=False):
+    def __init__(self, manifest, config: Config, acoustic_root=None, cache=True, voiced_vowels=True):
         self.manifest = Path(manifest)
         self.config = config
         metadata_path = self.manifest.parent / "annotations.json"
