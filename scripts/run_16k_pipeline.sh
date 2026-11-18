@@ -46,7 +46,7 @@ $PYTHON scripts/generate_audio_qwen.py \
     --scripts "$CORPUS" \
     --root "$SYNTH_DIR" \
     --device "mps" \
-    --batch-size 32 \
+    --batch-size 8 \
     --cer-threshold 0.05 \
     --speaker-f1 "serena" \
     --speaker-m1 "uncle_fu"
@@ -69,21 +69,7 @@ $PYTHON -m tiny_voca_zh.annotate \
     --features "$FEAT_DIR" \
     --transcripts "$MANIFEST" \
     --output "$ANNOTATIONS_DIR" \
-    --split train \
-    --strict-qc
-
-$PYTHON -m tiny_voca_zh.annotate \
-    --features "$FEAT_DIR" \
-    --transcripts "$MANIFEST" \
-    --output "$ANNOTATIONS_DIR" \
-    --split validation \
-    --strict-qc
-
-$PYTHON -m tiny_voca_zh.annotate \
-    --features "$FEAT_DIR" \
-    --transcripts "$MANIFEST" \
-    --output "$ANNOTATIONS_DIR" \
-    --split test \
+    --split all \
     --strict-qc
 
 echo "======================================================================"

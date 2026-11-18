@@ -491,7 +491,7 @@ def align_audio_durations(
             if valley is not None:
                 v_start, v_end = valley
                 # Cap pause only against safety bounds so long real pauses aren't truncated onto next char
-                max_pause = max(n_punct, min(80, total_frames // 4))
+                max_pause = max(n_punct, min(36, total_frames // 4))
                 if v_end - v_start > max_pause:
                     v_end = v_start + max_pause
                 char_end = max(start_f + min_c_frames, min(v_start, max_c_end))

@@ -18,7 +18,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from .config import Config
-from .text import CONSONANTS, PHONE_IDS, SYMBOL_TO_ID, VOWELS
+from .text import CONSONANTS, PHONE_IDS, PUNCTUATION, SYMBOL_TO_ID, VOWELS
 
 
 class UtteranceTooLong(ValueError):
@@ -275,6 +275,10 @@ class TinyVocaZh(nn.Module):
         unvoiced[[SYMBOL_TO_ID[p] for p in unvoiced_consonants if p in SYMBOL_TO_ID and SYMBOL_TO_ID[p] < c.vocab_size]] = True
         self.register_buffer("unvoiced_tokens", unvoiced, persistent=False)
 
+        punct = torch.zeros(c.vocab_size, dtype=torch.bool)
+        punct[[SYMBOL_TO_ID[p] for p in PUNCTUATION if p in SYMBOL_TO_ID and SYMBOL_TO_ID[p] < c.vocab_size]] = True
+        self.register_buffer("punct_tokens", punct, persistent=False)
+
     def encode(self, tokens, stress, lengths, speakers):
         if tokens.ndim != 2 or stress.shape != tokens.shape or lengths.shape != (tokens.shape[0],) or speakers.shape != lengths.shape:
             raise ValueError("expected tokens[B,N], stress[B,N], lengths[B], speakers[B]")
@@ -325,9 +329,12 @@ class TinyVocaZh(nn.Module):
         c = self.config
         return (c.pitch_reference_hz * torch.exp(log_f0.float())).clamp(c.f0_min, c.f0_max)
 
-    def predict_durations(self, hidden, mask, tokens, speed=1.0):
+    def predict_durations(self, hidden, mask, tokens, speed=1.0, max_punct_frames=20):
         output = self.duration(hidden, mask).float()
         frames = torch.round(torch.expm1(output[..., 0].clamp(0, math.log1p(400))) / speed).long().clamp_min(1)
+        if max_punct_frames is not None and max_punct_frames > 0:
+            is_punct = self.punct_tokens[tokens]
+            frames = torch.where(is_punct, frames.clamp_max(max_punct_frames), frames)
         present = self.phone_tokens[tokens] | (output[..., 1] > 0)
         return torch.where(present, frames, torch.zeros_like(frames)) * mask
 
@@ -366,13 +373,14 @@ class TinyVocaZh(nn.Module):
         seed=0,
         pitch_range=1.0,
         pitch_jitter=0.0,
-        voiced_vowels=True
+        voiced_vowels=True,
+        max_punct_frames=20
     ):
         """Free-running Mandarin TTS synthesis."""
         if not math.isfinite(speed) or not 0.25 <= speed <= 4 or not math.isfinite(pitch_shift) or not 0 <= pitch_range <= 3:
             raise ValueError("speed must be between 0.25 and 4, pitch_shift finite and pitch_range between 0 and 3")
         hidden, mask = self.encode(tokens, stress, lengths, speakers)
-        durations = self.predict_durations(hidden, mask, tokens, speed)
+        durations = self.predict_durations(hidden, mask, tokens, speed, max_punct_frames=max_punct_frames)
         frames, frame_mask, frame_lengths = self.expand(hidden, durations, mask, speakers)
         prosody_hidden, prosody = self.predict_prosody(frames, frame_mask)
 

@@ -190,3 +190,13 @@ def test_vocoder_uses_target_pitch_during_training():
     expected = system.model.frequency(batch["prosody"][..., 0])
     system.objective(batch, teacher_probability=0.0, random_phase=False)
     assert torch.allclose(recorder.f0, expected)
+
+def test_predict_durations_clamps_punctuation():
+    model = TinyVocaZh(Config())
+    tokens = torch.tensor([[SYMBOL_TO_ID["<bos>"], SYMBOL_TO_ID[","], SYMBOL_TO_ID["a"], SYMBOL_TO_ID["<eos>"]]])
+    mask = torch.ones_like(tokens, dtype=torch.bool)
+    hidden = torch.randn(1, 4, model.config.channels)
+    # Test with max_punct_frames=15
+    durs = model.predict_durations(hidden, mask, tokens, speed=1.0, max_punct_frames=15)
+    comma_idx = 1
+    assert durs[0, comma_idx] <= 15
