@@ -67,7 +67,7 @@ def main():
     parser.add_argument("--model", type=str, default=DEFAULT_MODEL, help="HuggingFace model ID for Qwen3-TTS")
     parser.add_argument("--references", type=Path, default=None, help="Directory containing F1.wav, M1.wav")
     parser.add_argument("--limit", type=int, default=None, help="Max scripts to process")
-    parser.add_argument("--cer-threshold", type=float, default=0.12, help="Maximum allowed Character Error Rate (default: 0.12)")
+    parser.add_argument("--cer-threshold", type=float, default=0.05, help="Maximum allowed Character Error Rate (default: 0.05)")
     device_default = "cuda:0" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
     parser.add_argument("--device", type=str, default=device_default)
     parser.add_argument("--batch-size", type=int, default=8, help="Batch size for audio generation (default: 8)")
@@ -140,7 +140,9 @@ def main():
     with manifest_path.open("a", encoding="utf-8") as manifest_file:
         for b_idx in range(0, len(pending_jobs), batch_size):
             batch = pending_jobs[b_idx : b_idx + batch_size]
-            batch_texts = [j["row"]["text"] for j in batch]
+            from tiny_voca_zh.tn import normalize_numbers
+            import zhconv
+            batch_texts = [normalize_numbers(zhconv.convert(j["row"]["text"], "zh-cn")) for j in batch]
             batch_speakers = [args.speaker_f1 if j["voice"] == "F1" else args.speaker_m1 for j in batch]
 
             try:

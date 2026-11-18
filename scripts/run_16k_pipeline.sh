@@ -47,7 +47,7 @@ $PYTHON scripts/generate_audio_qwen.py \
     --root "$SYNTH_DIR" \
     --device "mps" \
     --batch-size 32 \
-    --cer-threshold 0.10 \
+    --cer-threshold 0.05 \
     --speaker-f1 "serena" \
     --speaker-m1 "uncle_fu"
 

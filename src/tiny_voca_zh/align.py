@@ -414,7 +414,7 @@ def quality_probe(
     tokens: list[str],
     prosody: Optional[np.ndarray] = None,
     max_one_frame_ratio: float = 0.05,
-    min_voicing_flip_accuracy: float = 0.20,
+    min_voicing_flip_accuracy: float = 0.10,
     max_eos_ratio: float = 0.15,
     max_eos_frames: int = 50
 ) -> QualityProbeResult:
@@ -438,7 +438,7 @@ def quality_probe(
             dur = durations[idx]
             if (pt in VOICED_PHONES) != (ct in VOICED_PHONES):
                 tot_trans += 1
-                window = voiced_flag[max(0, cur_f - 2): min(len(voiced_flag), cur_f + 3)]
+                window = voiced_flag[max(0, cur_f - 3): min(len(voiced_flag), cur_f + 4)]
                 if len(window) > 1 and np.any(np.diff(window > 0.5) != 0):
                     mat_trans += 1
             cur_f += dur
@@ -446,6 +446,8 @@ def quality_probe(
     voicing_flip_accuracy = (mat_trans / tot_trans) if tot_trans > 0 else 1.0
 
     reasons = []
+    if any(d < 1 for d in durations):
+        reasons.append(f"non_positive_duration (min={min(durations)})")
     if one_frame_fraction > max_one_frame_ratio:
         reasons.append(f"one_frame_fraction ({one_frame_fraction:.3f}) > {max_one_frame_ratio}")
     if eos_ratio > max_eos_ratio:

@@ -47,14 +47,47 @@
 3. **质检过滤**：用 Faster-Whisper ASR（语音识别）当“考官”，把教师念错、漏字、多字的音频自动剔除。
 4. **学生模型（Student，tiny-voca）**：让 tiny-voca 学习模仿教师的声学特征与音素时长。这种“小模型学习大模型规律”的方法，能让超轻量模型在极低参数下达到清晰自然的普通话发音。
 
+#### 端到端知识蒸馏与双层质检全流程图
+
 ```mermaid
 flowchart TD
-    A[16,000 句汉语文料] --> B[教师模型: Qwen3-TTS 1.7B]
-    B --> C[生成 32,000 段 24kHz 候选音频]
-    C --> D[Faster-Whisper 语音质检过滤]
-    D --> E[提取特征: 80-Mel 谱 + pyin F0 基频]
-    E --> F[学生模型: tiny-voca-zh (2.8M 参数)]
-    F --> G[本地端侧极速推理: ONNX / PyTorch]
+    subgraph S1["阶段 1：汉语文料构建 (build_text_zh.py)"]
+        A["生成 16,000 句中文文料<br/>(日常对话 / 数字金额 / 变调 / 多音字)"] --> A1["固定种子切分 90% Train / 5% Val / 5% Test<br/>输出: data/corpus_zh_16k.jsonl"]
+    end
+
+    subgraph S2["阶段 2：教师合成与双层质检 (generate_audio_qwen.py)"]
+        A1 --> B["教师模型: Qwen3-TTS-12Hz-1.7B-CustomVoice<br/>F1 女声: serena | M1 男声: uncle_fu"]
+        B --> C["批量生成 32,000 段 24kHz 候选音频"]
+        C --> D{"第 1 层：声学硬性筛查<br/>0.5s ≤ 时长 ≤ 35s<br/>峰值 < 0.999 & RMS ≥ 0.005"}
+        D -- "不达标 (静音/爆音/过长)" --> REJ1["标记 rejected<br/>记录至 state.sqlite"]
+        D -- "通过" --> E{"第 2 层：Faster-Whisper ASR 质检<br/>文本归一化后计算字错误率 CER ≤ 10%"}
+        E -- "CER > 10% (吞字/多字/幻觉)" --> REJ1
+        E -- "通过 (CER ≤ 10%)" --> F["峰值归一化至 0.95<br/>落盘 audio/*.wav + manifest.jsonl"]
+    end
+
+    subgraph S3["阶段 3：声学特征提取 (prepare.py)"]
+        F --> G["提取 4 大声学物理特征"]
+        G --> G1["1. 原始波形 wave (24kHz)"]
+        G --> G2["2. 80 维 Slaney Log-Mel 频谱 (n_fft=1024, hop=256)"]
+        G --> G3["3. 说话人自适应 pyin 基频 F0 & 清浊音标志<br/>(F1: 120~380Hz / M1: 65~290Hz)"]
+        G --> G4["4. 帧级对数有效值能量 (Log RMS Energy)"]
+        G1 & G2 & G3 & G4 --> H["打包保存 features/feat_*.pt + features.jsonl"]
+    end
+
+    subgraph S4["阶段 4：声韵母切分与强制时长对齐 (annotate.py + align.py)"]
+        H --> I["中文前端处理 (tn + jieba + pypinyin)<br/>文本归一化 → 声母/韵母 + 6 声调变调序列"]
+        I --> J["Whisper 词级时间戳 + LCS 动态规划字符锚定<br/>结合清浊音跳变点切分声母/韵母帧时长"]
+        J --> K{"第 3 层：对齐质量探针 (--strict-qc)<br/>单帧比例 ≤ 5% | 句尾静音占比 ≤ 15%<br/>清浊音翻转吻合率 ≥ 20%"}
+        K -- "对齐异常" --> REJ2["移入 *.rejected.jsonl 隔离"]
+        K -- "通过质检" --> L["生成训练/验证/测试标注集<br/>annotations/{train,validation,test}.jsonl"]
+    end
+
+    subgraph S5["阶段 5：学生模型两阶段蒸馏训练与导出 (train.py + export.py)"]
+        L --> M["学生模型: tiny-voca-zh (2.8M 参数)"]
+        M --> M1["阶段 A (0~8,000 步): 纯声学回归预热<br/>(时长 + 基频 + 清浊音 + 能量 + Mel + 多分辨率 STFT)"]
+        M1 --> M2["阶段 B (8,000~104,000 步): 引入 MPD + MRD 对抗判别器<br/>+ Teacher Forcing 概率退火 (1.0 → 0.0)"]
+        M2 --> N["导出生产级权重<br/>checkpoint_best.pt & tiny_voca_zh.onnx"]
+    end
 ```
 
 ### 1.3 核心技术术语大白话解析
@@ -270,14 +303,43 @@ sequenceDiagram
   --log-every 50
 ```
 
+#### 学生模型内部蒸馏监督信号与两阶段训练流程图
+
+```mermaid
+flowchart LR
+    subgraph Input["1. 语言学前端输入"]
+        T["拼音声韵母 Token (80词表)<br/>+ 6 声调 Embedding<br/>+ 发音人 (F1/M1)"] --> ENC["Transformer 文本编码器<br/>(4 层 RoPE 自注意力)"]
+    end
+
+    subgraph DurStage["2. 时长蒸馏与帧展开"]
+        ENC --> DP["时长与停顿预测器<br/>(Duration Predictor)"]
+        DP -. "L2 回归 + BCE 损失" .-> TD["教师监督信号 1:<br/>Whisper 强制对齐帧时长"]
+        ENC & TD --> EXP["长度调节器 (Length Regulator)<br/>按帧时长展开为帧级序列"]
+    end
+
+    subgraph ProsodyStage["3. 韵律蒸馏与 Teacher Forcing"]
+        EXP --> PS["韵律 Transformer (2 层)<br/>预测: log_F0 / 清浊音 / 能量"]
+        PS -. "L1 + BCE + 音高方差损失" .-> TP["教师监督信号 2:<br/>pyin 真实 F0 / Voiced / Energy"]
+        PS & TP --> TF{"Teacher Forcing 门控<br/>(前1万步 100% 用真实值,<br/>随后 5万步退火至 0%)"}
+    end
+
+    subgraph AcousticStage["4. 声学解码与声码器波形蒸馏"]
+        TF --> AS["声学 Transformer (5 层)"]
+        AS -. "Mel 线性头 L1 损失" .-> TM["教师监督信号 3:<br/>80 维真实 Log-Mel 频谱"]
+        AS --> VOC["Source-Filter 源-滤波器声码器<br/>(谐波脉冲串 + 噪声倒谱滤波)"]
+        VOC --> WAVE["合成 24kHz 语音波形"]
+        WAVE -. "0~104k 步全程:<br/>多分辨率 STFT + Mel 频谱损失" .-> TW["教师监督信号 4:<br/>Qwen3-TTS 真实 24kHz 波形"]
+        WAVE -. "8,000 步开启:<br/>MPD (多周期) + MRD (多分辨率)<br/>GAN 对抗与特征匹配损失" .-> TW
+    end
+```
+
 #### 训练阶段解析
 1. **预热阶段（0 ~ 8,000 步）**：
-   - 仅使用 Mel 频谱 L1 损失、时长损失和基频音高损失。
+   - 仅使用 Mel 频谱 L1 损失、多分辨率 STFT 损失、时长损失和基频音高损失。
    - 此时模型开始学会开口说话，吐字清晰度逐渐提升，但声音可能偏闷、略带机械味。
 2. **对抗打磨阶段（8,000 ~ 104,000 步）**：
-   - 引入 **多周期判别器（MPD）** 与 **多分辨率判别器（MRD）**。
-   - 判别器就像一名严苛的挑刺专家，不断迫使生成器补全高频谐波细节，消除电流声与底噪，使声音清脆逼真。
-
+   - 引入 **多周期判别器（MPD，周期 2/3/5/7/11）** 与 **多分辨率频谱判别器（MRD）**。
+   - 同时在第 10,000 ~ 60,000 步之间将韵律 **Teacher Forcing 概率从 1.0 线性退火至 0.0**，使声码器从“依赖真实教师基频”平滑过渡到“适应学生自己预测的基频”，消除推理时的音色割裂与高频毛刺。
 ---
 
 ## 4. 一键自动化脚本运行指南

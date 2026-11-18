@@ -123,7 +123,10 @@ if [ ! -f "$MANIFEST_FILE" ]; then
         --scripts "$SCRIPTS_FILE" \
         --root "$DATASET_DIR" \
         --batch-size "$BATCH_SIZE" \
-        --device "mps"
+        --device "mps" \
+        --cer-threshold 0.05 \
+        --speaker-f1 "serena" \
+        --speaker-m1 "uncle_fu"
     echo "[Stage 2/5] Audio generation complete -> $MANIFEST_FILE"
 else
     echo "[Stage 2/5] Found existing dataset -> $MANIFEST_FILE"
@@ -192,23 +195,39 @@ if [ -f "$VAL_JSONL" ]; then
     EXTRA_ARGS+=(--validation "$VAL_JSONL")
 fi
 
+if [ "$STEPS" -gt 5000 ]; then
+    WARMUP=1000
+    HALF_LIFE=50000
+    TEACHER_HOLD=10000
+    TEACHER_RAMP=50000
+    SAVE_EVERY=5000
+    LOG_EVERY=50
+else
+    WARMUP=200
+    HALF_LIFE=20000
+    TEACHER_HOLD=500
+    TEACHER_RAMP=2000
+    SAVE_EVERY=200
+    LOG_EVERY=20
+fi
+
 $PYTHON -m tiny_voca_zh.train \
     --train "$TRAIN_JSONL" \
     --output "$RUNS_DIR" \
     --device "mps" \
     --steps "$STEPS" \
     --lr 2e-4 \
-    --warmup 200 \
-    --half-life 20000 \
+    --warmup "$WARMUP" \
+    --half-life "$HALF_LIFE" \
     --gan-start "$GAN_START" \
     --gan-ratio 0.7 \
-    --teacher-hold 500 \
-    --teacher-ramp 2000 \
+    --teacher-hold "$TEACHER_HOLD" \
+    --teacher-ramp "$TEACHER_RAMP" \
     --teacher-final 0.0 \
     --frame-budget 2400 \
     --max-batch 32 \
-    --save-every 200 \
-    --log-every 20 \
+    --save-every "$SAVE_EVERY" \
+    --log-every "$LOG_EVERY" \
     ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
 
 # ------------------------------------------------------------------------------
