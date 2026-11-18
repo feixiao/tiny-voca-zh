@@ -44,26 +44,41 @@ def extract_features(wave: np.ndarray, config: Config, speaker: str = "F1"):
     # Frame-level RMS energy
     energy = torch.log(torch.maximum(torch.sqrt((mag[:, :frames] ** 2).mean(dim=0)), torch.tensor(1e-5)))
 
-    # Speaker-aware F0 tracking limits
+    # Speaker-aware F0 tracking limits and HMM voicing sensitivity
     is_male = speaker.upper().startswith("M")
-    f0_min = 65.0 if is_male else 120.0
-    f0_max = 290.0 if is_male else 380.0
+    f0_min = 55.0 if is_male else 110.0
+    f0_max = 280.0 if is_male else 400.0
     ref_hz = 150.0 if is_male else 230.0
+    pyin_frame_length = 2048 if is_male else c.n_fft
+
+    energy_np = energy.numpy()[:frames]
+    energy_gate = energy_np > max(-6.0, float(np.percentile(energy_np, 95)) - 3.8)
 
     try:
         import librosa
         import scipy.signal
-        f0, voiced_flag, _ = librosa.pyin(
-            wave, fmin=f0_min, fmax=f0_max, sr=c.sample_rate,
-            frame_length=c.n_fft, hop_length=c.hop, center=True, pad_mode="constant"
+        f0, voiced_flag, voiced_prob = librosa.pyin(
+            wave,
+            fmin=f0_min,
+            fmax=f0_max,
+            sr=c.sample_rate,
+            frame_length=pyin_frame_length,
+            hop_length=c.hop,
+            center=True,
+            pad_mode="constant",
+            beta_parameters=(2, 10),
+            switch_prob=0.04,
+            no_trough_prob=0.03,
+            fill_na=None,
         )
-        voiced_flag = np.nan_to_num(voiced_flag, nan=0.0)[:frames]
-        f0_clean = scipy.signal.medfilt(np.nan_to_num(f0, nan=ref_hz), kernel_size=3)[:frames]
+        vf = np.nan_to_num(voiced_flag, nan=0.0)[:frames]
+        vp = np.nan_to_num(voiced_prob, nan=0.0)[:frames]
+        voiced_flag = (((vf > 0.5) | (vp > 0.15)) & energy_gate).astype(np.float32)
+        f0_clean = scipy.signal.medfilt(np.nan_to_num(f0, nan=ref_hz)[:frames], kernel_size=3)[:frames]
         f0 = np.where(voiced_flag > 0.5, f0_clean, ref_hz)[:frames]
-    except Exception as e:
+    except Exception:
         f0 = np.full(frames, ref_hz, dtype=np.float32)
-        voiced_flag = (energy.numpy() > -6.0).astype(np.float32)
-
+        voiced_flag = energy_gate.astype(np.float32)
     log_f0 = np.log(np.maximum(f0 / c.pitch_reference_hz, 1e-4))
     prosody = torch.stack((
         torch.from_numpy(log_f0.astype(np.float32)),
@@ -79,27 +94,82 @@ def extract_features(wave: np.ndarray, config: Config, speaker: str = "F1"):
     }
 
 
+def _resolve_manifest_items(manifest_path: Path, inputs: list[Path]) -> list[tuple[Path, str, str]]:
+    """Resolve (audio_path, clip_id, speaker) tuples strictly from a manifest JSONL."""
+    items = []
+    manifest_dir = manifest_path.parent
+    search_dirs = [p for p in inputs if p.is_dir()]
+    with manifest_path.open("r", encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            clip_id = row["id"]
+            spk = row.get("speaker", "F1")
+            rel_audio = row.get("audio")
+            audio_path = None
+            if rel_audio:
+                cand = manifest_dir / rel_audio
+                if cand.exists():
+                    audio_path = cand
+                else:
+                    cand_name = Path(rel_audio).name
+                    for d in search_dirs:
+                        if (d / cand_name).exists():
+                            audio_path = d / cand_name
+                            break
+            if audio_path is None:
+                for d in search_dirs:
+                    for ext in (".wav", ".flac"):
+                        cand = d / f"{clip_id}{ext}"
+                        if cand.exists():
+                            audio_path = cand
+                            break
+                    if audio_path is not None:
+                        break
+            if audio_path is None:
+                raise FileNotFoundError(f"Audio for manifest id {clip_id!r} not found")
+            items.append((audio_path, clip_id, spk))
+    return items
+
+
 def main():
     parser = argparse.ArgumentParser(description="Prepare acoustic features for tiny-voca-zh")
-    parser.add_argument("--inputs", type=Path, nargs="+", required=True, help="Audio files or folder")
+    parser.add_argument("--inputs", type=Path, nargs="*", default=[], help="Audio files or folder")
+    parser.add_argument("--manifest", type=Path, default=None, help="Optional manifest JSONL; only process listed clips")
     parser.add_argument("--output", type=Path, required=True, help="Output features directory")
     parser.add_argument("--speaker", type=str, default="F1")
     args = parser.parse_args()
+
+    if not args.inputs and args.manifest is None:
+        parser.error("either --inputs or --manifest must be provided")
 
     cfg = Config()
     args.output.mkdir(parents=True, exist_ok=True)
     out_manifest = args.output / "features.jsonl"
 
-    audio_files = []
-    for inp in args.inputs:
-        if inp.is_dir():
-            audio_files.extend(list(inp.glob("*.wav")) + list(inp.glob("*.flac")))
-        else:
-            audio_files.append(inp)
+    if args.manifest is not None:
+        work_items = _resolve_manifest_items(args.manifest, list(args.inputs))
+    else:
+        audio_files = []
+        for inp in args.inputs:
+            if inp.is_dir():
+                audio_files.extend(sorted(list(inp.glob("*.wav")) + list(inp.glob("*.flac"))))
+            else:
+                audio_files.append(inp)
+        work_items = []
+        for af in audio_files:
+            spk = args.speaker
+            for v in ("F1", "M1", "F2", "M2"):
+                if af.stem.endswith(f"_{v}"):
+                    spk = v
+                    break
+            work_items.append((af, af.stem, spk))
 
-    print(f"Found {len(audio_files)} audio files to process.")
+    print(f"Found {len(work_items)} audio files to process.")
+    written = 0
     with out_manifest.open("w", encoding="utf-8") as stream:
-        for idx, af in enumerate(audio_files):
+        for idx, (af, clip_id, spk) in enumerate(work_items):
             try:
                 wave, sr = sf.read(str(af))
                 if wave.ndim > 1:
@@ -108,12 +178,6 @@ def main():
                     import scipy.signal
                     num_samples = int(len(wave) * cfg.sample_rate / sr)
                     wave = scipy.signal.resample(wave, num_samples)
-
-                spk = args.speaker
-                for v in ("F1", "M1", "F2", "M2"):
-                    if af.stem.endswith(f"_{v}"):
-                        spk = v
-                        break
 
                 feats = extract_features(wave, cfg, speaker=spk)
                 feat_rel_path = f"feat_{idx:06d}.pt"
@@ -124,23 +188,23 @@ def main():
                     "prosody": feats["prosody"],
                 }, feat_full_path)
                 record = {
-                    "id": af.stem,
+                    "id": clip_id,
                     "path": feat_rel_path,
                     "frames": feats["frames"],
                     "speaker": spk,
                     "acoustic": cfg.acoustic_fingerprint,
                 }
                 append(stream, record)
+                written += 1
             except Exception as e:
                 print(f"Error processing {af}: {e}")
 
     atomic_json(args.output / "preparation.json", {
         "complete": True,
-        "count": len(audio_files),
+        "count": written,
         "fingerprint": cfg.acoustic_fingerprint,
     })
-    print(f"Finished acoustic preparation: saved to {args.output}")
-
+    print(f"Finished acoustic preparation: saved {written} items to {args.output}")
 
 if __name__ == "__main__":
     main()

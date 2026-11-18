@@ -149,33 +149,42 @@ cd android
 
 ---
 
-## 模型训练与流程 (Training Pipeline)
+## 模型训练与验证门禁 (Training & Verification)
 
 详细训练手册请阅读：
 - **Mac Studio 专属指南**：[docs/mac_studio_training_guide.md](docs/mac_studio_training_guide.md)
-- **Qwen-TTS 教师蒸馏手册**：[docs/training_recipe.md](docs/training_recipe.md)
+- **Qwen-TTS 教师蒸馏与门禁手册**：[docs/training_recipe.md](docs/training_recipe.md)
 
-### 1. Mac Studio 自动化训练
+### 1. 数据快照验证与干净从零训练（推荐）
 
-脚本默认执行 **冒烟运行**：1,000 条文本、2,000 步训练、从第 500 步开始 GAN。它用于验证本机依赖和端到端流程，不代表完整训练或已验证音质。
-
-```bash
-chmod +x scripts/train_mac_studio.sh
-./scripts/train_mac_studio.sh
-```
-
-完整训练需要显式指定规模和阶段边界：
+训练前通过 G0–G3 门禁校验数据来源、ASR 底线、静音谷对齐与过拟合通路，禁止未经验证直接开训：
 
 ```bash
-./scripts/train_mac_studio.sh \
-  --count 16000 \
-  --steps 104000 \
-  --gan-start 8000 \
-  --output runs/m4max_zh_v1
+# 1. G0+G1: 冻结数据快照并运行无 prompt 筛查、防泄漏校验与信号对齐体检
+make verify-data SNAP=data/snapshots/baseline
+
+# 2. G2: 32 条均衡样本从零过拟合与三档推理链路（A/B/C）验证
+make verify-overfit SNAP=data/snapshots/baseline
+
+# 3. 基于已通过 G0+G1 的干净快照从零全量训练（默认 SNAP=data/snapshots/baseline，输出 runs/baseline）
+make train
+
+# 或后台运行并查看日志与进程状态
+make train-bg
+make train-status
+
+# 断点续训 / 盲测评估 / 导出 Web 资产
+make train-resume RESUME=runs/baseline/checkpoint_latest.pt
+make eval-golden CHECKPOINT=runs/baseline/checkpoint_best.pt
+make export-web CHECKPOINT=runs/baseline/checkpoint_best.pt
 ```
 
-完整的环境要求、Qwen-TTS / ASR 依赖、数据质检、对齐局限和验收条件见 [Mac Studio 训练基线指南](docs/mac_studio_training_guide.md)。
+> 对 16k 全量语料（`make pipeline-16k` 完成后），先运行 `make verify-data SNAP=data/snapshots/qwen_16k_v1 AUDIO_ROOT=data/qwen_synthetic_dataset`，再执行：
+> `make train-bg SNAP=data/snapshots/qwen_16k_v1 STEPS=104000 GAN_START=8000 HALF_LIFE=50000 TEACHER_HOLD=10000 TEACHER_RAMP=50000`
 
+### 2. Mac Studio 一键调度脚本（Legacy）
+
+[`scripts/train_mac_studio.sh`](scripts/train_mac_studio.sh) 默认执行 **冒烟运行**（1,000 条文本、2,000 步、第 500 步开启 GAN），完整训练需显式传参。完整的环境要求、Qwen-TTS / FunASR 依赖与排错说明见 [Mac Studio 训练基线指南](docs/mac_studio_training_guide.md)。
 ---
 
 ## 自动化测试 (Tests)

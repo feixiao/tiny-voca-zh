@@ -1,6 +1,6 @@
 """Annotate Chinese texts with phonetic tokens, tones, stress and acoustic forced durations."""
-
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import torch
@@ -24,6 +24,30 @@ def distribute_durations(tokens: list[int], target_frames: int) -> list[int]:
     return durations
 
 
+def base_text_id(uid: str) -> str:
+    """Strip trailing speaker suffix (_F1/_M1/_F2/_M2) so F1/M1 share splits."""
+    for suffix in ("_F1", "_M1", "_F2", "_M2"):
+        if uid.endswith(suffix):
+            return uid[: -len(suffix)]
+    return uid
+
+
+def _assign_text_splits(rows: list[dict], transcript_splits: dict[str, str]) -> dict[str, str]:
+    """Assign deterministic train/validation/test split keyed by base_text_id."""
+    assigned: dict[str, str] = {}
+    for row in rows:
+        uid = row["id"]
+        tid = base_text_id(uid)
+        if tid in assigned:
+            continue
+        split_val = transcript_splits.get(uid) or transcript_splits.get(tid)
+        if split_val not in ("train", "validation", "test"):
+            bucket = int(hashlib.sha256(tid.encode("utf-8")).hexdigest()[:8], 16) % 20
+            split_val = "train" if bucket < 18 else ("validation" if bucket == 18 else "test")
+        assigned[tid] = split_val
+    return assigned
+
+
 def main():
     parser = argparse.ArgumentParser(description="Annotate texts with Chinese phonemes and durations")
     parser.add_argument("--features", type=Path, required=True, help="Path to prepared features folder")
@@ -35,8 +59,6 @@ def main():
 
     cfg = Config()
     args.output.mkdir(parents=True, exist_ok=True)
-    out_manifest = args.output / f"{args.split}.jsonl"
-    rejected_manifest = args.output / f"{args.split}.rejected.jsonl"
 
     # Load texts and splits
     texts = {}
@@ -48,6 +70,7 @@ def main():
                 texts[item["id"]] = item["text"]
                 if "split" in item:
                     splits[item["id"]] = item["split"]
+
     # Load features
     feat_manifest = args.features / "features.jsonl"
     rows = []
@@ -56,27 +79,42 @@ def main():
             if line.strip():
                 rows.append(json.loads(line))
 
-    # Initialize Faster-Whisper ASR
+    text_splits = _assign_text_splits(rows, splits)
+    target_splits = ("train", "validation", "test") if args.split == "all" else (args.split,)
+
+    # Initialize unified prompt-free ASR (Paraformer-zh preferred) for phoneme alignment
     asr = None
     try:
-        from faster_whisper import WhisperModel
-        print("[INFO] Initializing Faster-Whisper ASR for phoneme duration forced alignment...")
-        asr = WhisperModel("base", device="cpu", compute_type="int8")
+        from .asr import load_asr
+        print("[INFO] Initializing unified prompt-free ASR (Paraformer-zh) for phoneme forced alignment...")
+        asr = load_asr(backend="paraformer", device="cpu")
     except Exception as e:
-        print(f"[WARNING] Faster-Whisper not available for alignment ({e}), using fallback weighting.")
-
-    accepted = 0
-    rejected = 0
-    with out_manifest.open("w", encoding="utf-8") as stream, \
-         rejected_manifest.open("w", encoding="utf-8") as rej_stream:
+        print(f"[WARNING] ASR not available for alignment ({e}), using energy/fallback weighting.")
+    counts = {sp: {"accepted": 0, "rejected": 0} for sp in target_splits}
+    streams = {
+        sp: (
+            (args.output / f"{sp}.jsonl").open("w", encoding="utf-8"),
+            (args.output / f"{sp}.rejected.jsonl").open("w", encoding="utf-8"),
+        )
+        for sp in target_splits
+    }
+    processed = 0
+    try:
         for row in rows:
             uid = row["id"]
-            text = texts.get(uid) or texts.get(uid.rsplit("_", 1)[0])
+            processed += 1
+            if processed % 100 == 0:
+                print(f"[annotate] {processed}/{len(rows)} processed...")
+            tid = base_text_id(uid)
+            text = texts.get(uid) or texts.get(tid)
             if not text:
                 continue
-            split_val = splits.get(uid) or splits.get(uid.rsplit("_", 1)[0], "train")
-            if args.split and args.split != "all" and split_val != args.split:
+            split_val = text_splits.get(tid, "train")
+            if args.split != "all" and split_val != args.split:
                 continue
+            if split_val not in streams:
+                continue
+            stream, rej_stream = streams[split_val]
             try:
                 p = phonemize(text)
                 feat_path = args.features / row["path"]
@@ -111,6 +149,7 @@ def main():
 
                 record = {
                     "id": uid,
+                    "text": text,
                     "path": row["path"],
                     "frames": row["frames"],
                     "speaker": row["speaker"],
@@ -132,21 +171,28 @@ def main():
 
                 if args.strict_qc and not qc.passed:
                     append(rej_stream, record)
-                    rejected += 1
+                    counts[split_val]["rejected"] += 1
                 else:
                     append(stream, record)
-                    accepted += 1
+                    counts[split_val]["accepted"] += 1
             except Exception as e:
                 print(f"Error annotating {uid}: {e}")
+    finally:
+        for acc_s, rej_s in streams.values():
+            acc_s.close()
+            rej_s.close()
 
+    total_accepted = sum(v["accepted"] for v in counts.values())
+    total_rejected = sum(v["rejected"] for v in counts.values())
     atomic_json(args.output / "annotations.json", {
         "complete": True,
-        "accepted": accepted,
-        "rejected": rejected,
+        "accepted": total_accepted,
+        "rejected": total_rejected,
+        "splits": counts,
         "fingerprint": frontend_fingerprint(),
         "acoustic_root": str(args.features.resolve()),
     })
-    print(f"Finished annotation: {accepted} accepted, {rejected} rejected -> {out_manifest}")
+    print(f"Finished annotation: {total_accepted} accepted, {total_rejected} rejected -> {args.output} ({counts})")
 
 
 if __name__ == "__main__":

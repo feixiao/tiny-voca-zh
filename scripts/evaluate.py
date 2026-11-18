@@ -16,10 +16,10 @@ import numpy as np
 import soundfile as sf
 import torch
 
+from tiny_voca_zh.asr import compute_cer, load_asr, transcribe_asr
 from tiny_voca_zh.config import Config
 from tiny_voca_zh.infer import speak_text, load_model
 from tiny_voca_zh.tn import normalize_text
-
 DEFAULT_GOLDEN_SENTENCES = [
     {"id": "golden_001", "speaker": "F1", "category": "daily_greeting", "text": "你好，欢迎使用汉语超轻量级语音合成系统。"},
     {"id": "golden_002", "speaker": "M1", "category": "daily_greeting", "text": "早上好！请问今天下午两点半的跨国视频会议准备得怎么样了？"},
@@ -33,28 +33,6 @@ DEFAULT_GOLDEN_SENTENCES = [
     {"id": "golden_010", "speaker": "M1", "category": "prose_and_poetry", "text": "海纳百川，有容乃大；壁立千仞，无欲则刚。千里之行，始于足下。"},
 ]
 
-
-def compute_cer(reference: str, hypothesis: str) -> float:
-    """Compute Character Error Rate (CER) via Levenshtein distance."""
-    # Strip whitespace and common punctuation for phonetic/character accuracy
-    clean_ref = re.sub(r"[^\u4e00-\u9fff0-9a-zA-Z]", "", reference)
-    clean_hyp = re.sub(r"[^\u4e00-\u9fff0-9a-zA-Z]", "", hypothesis)
-    r_len, h_len = len(clean_ref), len(clean_hyp)
-    if r_len == 0:
-        return 0.0 if h_len == 0 else 1.0
-
-    dp = [[0] * (h_len + 1) for _ in range(r_len + 1)]
-    for i in range(r_len + 1):
-        dp[i][0] = i
-    for j in range(h_len + 1):
-        dp[0][j] = j
-    for i in range(1, r_len + 1):
-        for j in range(1, h_len + 1):
-            if clean_ref[i - 1] == clean_hyp[j - 1]:
-                dp[i][j] = dp[i - 1][j - 1]
-            else:
-                dp[i][j] = 1 + min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1])
-    return dp[r_len][h_len] / r_len
 
 
 def main():
@@ -90,12 +68,10 @@ def main():
     asr_model = None
     if not args.no_asr:
         try:
-            from faster_whisper import WhisperModel
-            print("[INFO] Initializing Faster-Whisper base for ASR CER verification...")
-            asr_model = WhisperModel("base", device="cpu", compute_type="int8")
+            asr_model = load_asr(backend="auto", device="cpu")
+            print(f"[INFO] Initialized {asr_model.model_name} for prompt-free ASR CER verification...")
         except Exception as e:
-            print(f"[WARNING] Faster-Whisper unavailable ({e}), skipping ASR evaluation.")
-
+            print(f"[WARNING] Unified ASR unavailable ({e}), skipping ASR evaluation.")
     results = []
     total_audio_sec = 0.0
     total_synth_time = 0.0
@@ -135,17 +111,11 @@ def main():
         asr_transcript = ""
         if asr_model is not None:
             try:
-                import zhconv
-                segments, _ = asr_model.transcribe(
-                    audio_np,
-                    language="zh",
-                )
-                asr_raw = "".join(s.text for s in segments)
-                asr_transcript = zhconv.convert(asr_raw, "zh-cn")
-                cer = compute_cer(norm_ref, asr_transcript)
-            except Exception as e:
+                asr_res = transcribe_asr(asr_model, audio_np, sample_rate=cfg.sample_rate)
+                asr_transcript = asr_res.text
+                cer = compute_cer(text, asr_transcript)
+            except Exception:
                 cer = None
-
         cer_str = f"{cer * 100:.1f}%" if cer is not None else "N/A"
         print(f"{uid:<12} {speaker:<4} {rtf:<8.3f} {cer_str:<8} {audio_dur:<6.2f} {text[:30]}")
 
@@ -169,18 +139,25 @@ def main():
     overall_rtf = total_synth_time / max(1e-4, total_audio_sec)
     valid_cers = [r["cer"] for r in results if r["cer"] is not None]
     mean_cer = float(np.mean(valid_cers)) if valid_cers else None
+    mean_cer_by_speaker = {}
+    for spk in sorted({r["speaker"] for r in results}):
+        spk_cers = [r["cer"] for r in results if r["speaker"] == spk and r["cer"] is not None]
+        if spk_cers:
+            mean_cer_by_speaker[spk] = float(np.mean(spk_cers))
 
     print("=" * 80)
     print(f"Total Sentences: {len(results)}")
     print(f"Total Audio Duration: {total_audio_sec:.2f}s | Total Synthesis Time: {total_synth_time:.2f}s")
     print(f"Average RTF: {overall_rtf:.4f} ({1.0 / max(1e-4, overall_rtf):.1f}x real-time)")
     if mean_cer is not None:
-        print(f"Average ASR CER: {mean_cer * 100:.2f}%")
+        spk_str = ", ".join(f"{k}: {v * 100:.2f}%" for k, v in mean_cer_by_speaker.items())
+        print(f"Average ASR CER: {mean_cer * 100:.2f}% ({spk_str})")
     print("=" * 80 + "\n")
 
     report = {
         "model": str(args.model),
         "test_set": str(args.test_set),
+        "asr_backend": asr_model.model_name if asr_model is not None else None,
         "device": args.device,
         "date": time.strftime("%Y-%m-%d %H:%M:%S"),
         "total_sentences": len(results),
@@ -188,9 +165,9 @@ def main():
         "total_synth_sec": total_synth_time,
         "mean_rtf": overall_rtf,
         "mean_cer": mean_cer,
+        "mean_cer_by_speaker": mean_cer_by_speaker,
         "items": results
     }
-
     report_path = args.output_dir / "report.json"
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"[INFO] Detailed evaluation report saved to {report_path}")

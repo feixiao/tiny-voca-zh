@@ -1,0 +1,135 @@
+import json
+from pathlib import Path
+import numpy as np
+import soundfile as sf
+import torch
+
+from tiny_voca_zh.annotate import _assign_text_splits, base_text_id
+from tiny_voca_zh.asr import compute_cer, normalize_for_cer
+from tiny_voca_zh.config import Config
+from tiny_voca_zh.prepare import _resolve_manifest_items, extract_features
+from tiny_voca_zh.text import frontend_fingerprint, phonemize
+
+
+def test_normalize_for_cer_symmetric_numbers_and_traditional():
+    assert normalize_for_cer("24.3度") == normalize_for_cer("二十四点三度")
+    assert normalize_for_cer("今 天 室 外 38.5%") == normalize_for_cer("今天室外百分之三十八点五")
+    assert normalize_for_cer("歡迎使用") == normalize_for_cer("欢迎使用")
+    assert compute_cer("今天室外的最高气温达到了24点3度。", "今 天 室 外 的 最 高 气 温 达 到 了 24.3 度") == 0.0
+    assert compute_cer("你好，世界！", "完全不一样的话") > 0.8
+
+
+def test_base_text_id_and_speaker_grouped_splits():
+    assert base_text_id("zh_abc123_F1") == "zh_abc123"
+    assert base_text_id("zh_abc123_M1") == "zh_abc123"
+    assert base_text_id("zh_abc123") == "zh_abc123"
+
+    rows = [
+        {"id": "zh_001_F1"},
+        {"id": "zh_001_M1"},
+        {"id": "zh_002_F1"},
+        {"id": "zh_002_M1"},
+    ]
+    splits = _assign_text_splits(rows, {"zh_001_F1": "validation", "zh_002_F1": "train"})
+    assert splits["zh_001"] == "validation"
+    assert splits["zh_002"] == "train"
+
+
+def test_resolve_manifest_items(tmp_path):
+    audio_dir = tmp_path / "audio"
+    audio_dir.mkdir()
+    wav1 = audio_dir / "zh_a_F1.wav"
+    wav2 = audio_dir / "zh_b_M1.wav"
+    sf.write(wav1, np.zeros(2400, dtype=np.float32), 24000)
+    sf.write(wav2, np.zeros(2400, dtype=np.float32), 24000)
+
+    manifest = tmp_path / "manifest.jsonl"
+    manifest.write_text(
+        json.dumps({"id": "zh_a_F1", "speaker": "F1", "audio": "audio/zh_a_F1.wav"}) + "\n",
+        encoding="utf-8",
+    )
+    items = _resolve_manifest_items(manifest, [audio_dir])
+    assert len(items) == 1
+    assert items[0][1] == "zh_a_F1"
+    assert items[0][2] == "F1"
+
+
+def test_provenance_and_alignment_cli_on_synthetic_snapshot(tmp_path):
+    import subprocess
+    import sys
+
+    cfg = Config()
+    snap = tmp_path / "snap"
+    feats_dir = snap / "features"
+    ann_dir = snap / "annotations"
+    feats_dir.mkdir(parents=True)
+    ann_dir.mkdir(parents=True)
+
+    text_train = "今天天气真好，我们去散步。"
+    text_val = "你好，欢迎使用语音合成系统。"
+    sr = cfg.sample_rate
+    t = np.linspace(0, 1.5, int(1.5 * sr), endpoint=False, dtype=np.float32)
+    wave = 0.2 * np.sin(2 * np.pi * 220.0 * t)
+    # Put clear silence gap around middle for comma
+    wave[int(0.65 * sr) : int(0.85 * sr)] = 0.0
+
+    manifest_rows = []
+    feat_rows = []
+    for idx, (uid, spk, txt, split) in enumerate([
+        ("zh_tr_F1", "F1", text_train, "train"),
+        ("zh_va_F1", "F1", text_val, "validation"),
+    ]):
+        feats = extract_features(wave, cfg, speaker=spk)
+        pt_name = f"feat_{idx:06d}.pt"
+        torch.save({"wave": feats["wave"], "mel": feats["mel"], "prosody": feats["prosody"]}, feats_dir / pt_name)
+        feat_rows.append({"id": uid, "path": pt_name, "frames": feats["frames"], "speaker": spk, "acoustic": cfg.acoustic_fingerprint})
+        manifest_rows.append({"id": uid, "text": txt, "speaker": spk, "split": split, "audio": f"{uid}.wav"})
+
+        p = phonemize(txt)
+        n_tok = len(p.ids)
+        # Put comma in the middle silence region
+        comma_idx = p.tokens.index(",")
+        durs = [4] * n_tok
+        durs[comma_idx] = 16
+        # Adjust last vowel to match total frames
+        diff = feats["frames"] - sum(durs)
+        durs[-2] += diff
+        rec = {
+            "id": uid,
+            "text": txt,
+            "path": pt_name,
+            "frames": feats["frames"],
+            "speaker": spk,
+            "tokens": list(p.ids),
+            "tokens_text": list(p.tokens),
+            "stress": list(p.stress),
+            "tones": list(p.tones),
+            "durations": durs,
+            "frontend": frontend_fingerprint(),
+            "acoustic": cfg.acoustic_fingerprint,
+            "qc": {"passed": True},
+        }
+        (ann_dir / f"{split}.jsonl").write_text(json.dumps(rec, ensure_ascii=False) + "\n", encoding="utf-8")
+        (ann_dir / f"{split}.rejected.jsonl").write_text("", encoding="utf-8")
+
+    (ann_dir / "test.jsonl").write_text("", encoding="utf-8")
+    (ann_dir / "test.rejected.jsonl").write_text("", encoding="utf-8")
+    (snap / "manifest.jsonl").write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in manifest_rows) + "\n", encoding="utf-8")
+    (feats_dir / "features.jsonl").write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in feat_rows) + "\n", encoding="utf-8")
+
+    res = subprocess.run(
+        [
+            sys.executable,
+            "scripts/verify_training.py",
+            "provenance",
+            "--manifest", str(snap / "manifest.jsonl"),
+            "--features", str(feats_dir),
+            "--annotations", str(ann_dir),
+            "--min-val", "1",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    out = json.loads(res.stdout)
+    assert out["passed"] is True

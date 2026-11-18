@@ -18,7 +18,15 @@ VOICE ?= F1
 TEXT ?= 你好！欢迎使用汉语超轻量级语音合成系统。
 OUTPUT ?= output.wav
 DEVICE ?= $(shell [ "$$(uname -s)" = "Darwin" ] && echo mps || echo cpu)
-
+SNAP ?= data/snapshots/baseline
+AUDIO_ROOT ?= data/qwen_synthetic_dataset
+RUN_DIR ?= runs/$(notdir $(SNAP))
+STEPS ?= 40000
+GAN_START ?= 6000
+HALF_LIFE ?= 30000
+TEACHER_HOLD ?= 4000
+TEACHER_RAMP ?= 16000
+RESUME ?=
 # Colors for terminal output
 CYAN := \033[36m
 GREEN := \033[32m
@@ -28,9 +36,9 @@ RESET := \033[0m
 
 .PHONY: help venv install test test-v check \
         speak speak-f1 speak-m1 eval-golden \
-        verify-fast smoke-test \
+        verify-data verify-overfit verify-ablation smoke-test \
         corpus pipeline-16k pipeline-status \
-        features annotate train-mac train-resume \
+        train train-bg train-status train-mac train-resume _require-verified-snapshot \
         export-onnx export-web export-android web-serve android-build \
         clean clean-runs
 
@@ -46,7 +54,10 @@ help: ## 显示 Makefile 核心命令帮助手册
 	@echo ""
 	@echo -e "常用示例:"
 	@echo "  make speak TEXT=\"今天天气真好\" VOICE=F1"
-	@echo "  make verify-fast       # 3分钟极速闭环微调并试听"
+	@echo "  make verify-data       # G0+G1: 数据来源一致性、ASR 底线与对齐体检"
+	@echo "  make verify-overfit    # G2: 32条从零过拟合与三档推理链路排查"
+	@echo "  make train             # 基于已验证快照从零启动全量训练 (支持 SNAP=... STEPS=...)"
+	@echo "  make train-bg          # 后台启动全量训练并写入 $(RUN_DIR)/train.out"
 	@echo "  make test              # 运行单元测试套件"
 	@echo "  make pipeline-status   # 查看后台 16k 数据流水线进度"
 	@echo "======================================================================"
@@ -81,42 +92,124 @@ speak-f1: ## 试听女声 (F1 Serena)
 speak-m1: ## 试听男声 (M1 Uncle_Fu)
 	@$(MAKE) speak VOICE=M1 TEXT="$(TEXT)" OUTPUT="$(OUTPUT)"
 
-eval-golden: ## 运行标准金标测试集评估 (CER 识别率 / RTF 实时率)
-	@echo -e "$(CYAN)[EVAL] 正在运行 Faster-Whisper ASR 盲测评估...$(RESET)"
+eval-golden: ## 运行标准金标测试集评估 (FunASR Paraformer-zh CER 识别率 / RTF 实时率)
+	@echo -e "$(CYAN)[EVAL] 正在运行统一中文 ASR (Paraformer-zh) 盲测评估...$(RESET)"
 	@$(PYTHON) scripts/evaluate.py \
 		--model "$(CHECKPOINT)" \
 		--output-dir "runs/eval_golden"
 	@echo -e "$(GREEN)[SUCCESS] 评估完成，报告保存在 runs/eval_golden/report.json$(RESET)"
 
-##@ 3. 极速验证闭环 (Fast Verification)
+##@ 3. 训练正确性验证门禁 (Verification Gates: G0-G3)
 
-verify-fast: ## 3分钟极速闭环验证（基于成熟权重微调 1000 步，快速消除杂音并试听）
-	@echo -e "$(CYAN)[VERIFY] 启动 1000 步极速 Warm-Start 微调 (Apple Silicon MPS)...$(RESET)"
-	@mkdir -p runs/fast_verify
+verify-data: ## G0+G1: 冻结快照、无prompt重新筛查、检验数据来源/ASR底线/对齐体检
+	@echo -e "$(CYAN)[VERIFY G0+G1] 在快照 $(SNAP) 上运行数据与对齐验证...$(RESET)"
+	@mkdir -p "$(SNAP)"
+	@if [ ! -f "$(SNAP)/manifest.jsonl" ]; then cp "$(AUDIO_ROOT)/manifest.jsonl" "$(SNAP)/manifest.jsonl"; fi
+	@if [ ! -f "$(SNAP)/manifest.screened.jsonl" ] || [ "$${FORCE_RESCREEN:-0}" = "1" ]; then \
+		$(PYTHON) scripts/verify_training.py rescreen \
+			--manifest "$(SNAP)/manifest.jsonl" \
+			--audio-root "$(AUDIO_ROOT)" \
+			--output "$(SNAP)"; \
+	fi
+	@$(PYTHON) -m tiny_voca_zh.prepare \
+		--inputs "$(AUDIO_ROOT)/audio" \
+		--manifest "$(SNAP)/manifest.screened.jsonl" \
+		--output "$(SNAP)/features"
+	@$(PYTHON) -m tiny_voca_zh.annotate \
+		--features "$(SNAP)/features" \
+		--transcripts "$(SNAP)/manifest.screened.jsonl" \
+		--output "$(SNAP)/annotations" \
+		--split all \
+		--strict-qc
+	@$(PYTHON) scripts/verify_training.py provenance \
+		--manifest "$(SNAP)/manifest.screened.jsonl" \
+		--features "$(SNAP)/features" \
+		--annotations "$(SNAP)/annotations" \
+		--output "$(SNAP)/gate0_provenance.json"
+	@$(PYTHON) scripts/verify_training.py asr-floor \
+		--annotations "$(SNAP)/annotations/validation.jsonl" \
+		--features "$(SNAP)/features" \
+		--manifest "$(SNAP)/manifest.screened.jsonl" \
+		--output "$(SNAP)/gate0_floor.json"
+	@$(PYTHON) scripts/verify_training.py alignment \
+		--annotations "$(SNAP)/annotations" \
+		--features "$(SNAP)/features" \
+		--manifest "$(SNAP)/manifest.screened.jsonl" \
+		--listen-dir "$(SNAP)/gate1/listen" \
+		--output "$(SNAP)/gate1.json"
+	@echo -e "$(GREEN)[SUCCESS] G0+G1 通过！报告位于 $(SNAP)/gate*.json$(RESET)"
+
+verify-overfit: ## G2: 32条均衡样本从零过拟合 (2000步, 无GAN) 并评测 A/B/C 三档推理
+	@echo -e "$(CYAN)[VERIFY G2] 抽取 32 条样本并从零训练 2000 步...$(RESET)"
+	@$(PYTHON) scripts/verify_training.py make-overfit-subset \
+		--train "$(SNAP)/annotations/train.jsonl" \
+		--output "$(SNAP)/gate2/train32.jsonl" \
+		--count 32
+	@rm -rf runs/gate2
 	@$(PYTHON) -m tiny_voca_zh.train \
-		--train "data/annotations/train.jsonl" \
-		--validation "data/annotations/validation.jsonl" \
-		--output "runs/fast_verify" \
+		--train "$(SNAP)/gate2/train32.jsonl" \
+		--validation "$(SNAP)/gate2/train32.jsonl" \
+		--output "runs/gate2" \
 		--device "$(DEVICE)" \
-		--steps 1000 \
-		--lr 1e-4 \
-		--warmup 50 \
-		--half-life 10000 \
-		--gan-start 100 \
-		--teacher-hold 100 \
-		--teacher-ramp 500 \
+		--steps 2000 \
+		--lr 3e-4 \
+		--warmup 100 \
+		--half-life 100000 \
+		--gan-start 999999 \
+		--teacher-hold 200 \
+		--teacher-ramp 400 \
 		--teacher-final 0.0 \
 		--frame-budget 2400 \
+		--eval-every 500 \
 		--save-every 500 \
-		--resume "$(CHECKPOINT)" \
-		--fine-tune
-	@echo -e "$(CYAN)[INFER] 正在生成微调验证试听音频...$(RESET)"
-	@$(PYTHON) -m tiny_voca_zh.infer \
-		--checkpoint "runs/fast_verify/checkpoint_latest.pt" \
-		--voice "F1" \
-		--text "你好！这是极速验证工作流合成的语音，声音清晰自然。" \
-		--output "runs/fast_verify/test_fast_f1.wav"
-	@echo -e "$(GREEN)[SUCCESS] 极速验证完成！试听文件: runs/fast_verify/test_fast_f1.wav$(RESET)"
+		--seed 20261116
+	@$(PYTHON) scripts/verify_training.py overfit-report \
+		--checkpoint "runs/gate2/checkpoint_latest.pt" \
+		--manifest "$(SNAP)/gate2/train32.jsonl" \
+		--features "$(SNAP)/features" \
+		--raw-manifest "$(SNAP)/manifest.screened.jsonl" \
+		--train-log "runs/gate2/train_log.jsonl" \
+		--asr-floor "$(SNAP)/gate0_floor.json" \
+		--output "$(SNAP)/gate2.json"
+	@echo -e "$(GREEN)[SUCCESS] G2 通过！报告位于 $(SNAP)/gate2.json$(RESET)"
+
+verify-ablation: ## G3: 干净对齐 vs 脏对齐同文对照实验 (各3000步, 固定未见验证集)
+	@echo -e "$(CYAN)[VERIFY G3] 运行干净/脏对齐对照实验 (clean vs dirty)...$(RESET)"
+	@$(PYTHON) scripts/verify_training.py make-ablation-splits \
+		--clean-annotations "$(SNAP)/annotations" \
+		--dirty-annotations "$(SNAP)/annotations_dirty" \
+		--output "$(SNAP)/gate3" \
+		--count 1000
+	@for v in clean dirty; do \
+		rm -rf "runs/gate3_$$v"; \
+		$(PYTHON) -m tiny_voca_zh.train \
+			--train "$(SNAP)/gate3/$$v/train.jsonl" \
+			--validation "$(SNAP)/gate3/$$v/validation.jsonl" \
+			--output "runs/gate3_$$v" \
+			--device "$(DEVICE)" \
+			--steps 3000 \
+			--lr 2e-4 \
+			--warmup 300 \
+			--half-life 100000 \
+			--gan-start 999999 \
+			--teacher-hold 1000 \
+			--teacher-ramp 1000 \
+			--teacher-final 0.0 \
+			--frame-budget 2400 \
+			--eval-every 500 \
+			--save-every 500 \
+			--seed 20261116; \
+	done
+	@$(PYTHON) scripts/verify_training.py ablation-report \
+		--clean-dir "runs/gate3_clean" \
+		--dirty-dir "runs/gate3_dirty" \
+		--clean-val "$(SNAP)/gate3/clean/validation.jsonl" \
+		--dirty-val "$(SNAP)/gate3/dirty/validation.jsonl" \
+		--clean-features "$(SNAP)/features" \
+		--dirty-features "$(SNAP)/features_dirty" \
+		--record-cer \
+		--output "$(SNAP)/gate3.json"
+	@echo -e "$(GREEN)[SUCCESS] G3 对照实验通过！报告位于 $(SNAP)/gate3.json$(RESET)"
 
 smoke-test: ## 快速测试训练代码通路（10 步合成演示）
 	@echo -e "$(CYAN)[SMOKE] 运行快速合成训练 Demo...$(RESET)"
@@ -165,16 +258,63 @@ pipeline-status: ## 查看后台 16k 数据流水线运行状态与进度
 		fi; \
 	fi
 
-train-mac: ## 在 Mac Studio MPS 上启动模型训练调度
+_TRAIN_ARGS = --train "$(SNAP)/annotations/train.jsonl" \
+	--validation "$(SNAP)/annotations/validation.jsonl" \
+	--output "$(RUN_DIR)" \
+	--device "$(DEVICE)" \
+	--steps "$(STEPS)" \
+	--lr 2e-4 \
+	--warmup 1000 \
+	--half-life "$(HALF_LIFE)" \
+	--gan-start "$(GAN_START)" \
+	--gan-ratio 0.7 \
+	--teacher-hold "$(TEACHER_HOLD)" \
+	--teacher-ramp "$(TEACHER_RAMP)" \
+	--teacher-final 0.0 \
+	--frame-budget 2400 \
+	--max-batch 32 \
+	--log-every 50 \
+	--eval-every 1000 \
+	--save-every 5000 \
+	--seed 20261116 \
+	$(if $(RESUME),--resume "$(RESUME)",)
+
+_require-verified-snapshot:
+	@$(PYTHON) -c 'import json, sys; from pathlib import Path; snap = Path("$(SNAP)"); gates = [snap/"gate0_provenance.json", snap/"gate0_floor.json", snap/"gate1.json"]; bad = [str(g) for g in gates if not g.exists() or not json.loads(g.read_text()).get("passed")]; sys.exit(f"[ERROR] 快照未通过 G0+G1 门禁，请先运行 make verify-data SNAP=$(SNAP): {bad}" if bad else 0)'
+
+train: _require-verified-snapshot ## 基于已通过 G0+G1 的干净快照从零启动全量训练 (SNAP=... RUN_DIR=... STEPS=...)
+	@mkdir -p "$(RUN_DIR)"
+	@echo -e "$(CYAN)[TRAIN] 从零训练 -> $(RUN_DIR) (SNAP=$(SNAP), DEVICE=$(DEVICE), STEPS=$(STEPS), GAN_START=$(GAN_START))$(RESET)"
+	@PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.0 PYTHONUNBUFFERED=1 \
+		$(PYTHON) -m tiny_voca_zh.train $(_TRAIN_ARGS)
+
+train-bg: _require-verified-snapshot ## 后台启动干净快照全量训练 (日志 $(RUN_DIR)/train.out)
+	@mkdir -p "$(RUN_DIR)"
+	@PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.0 PYTHONUNBUFFERED=1 \
+		nohup $(PYTHON) -m tiny_voca_zh.train $(_TRAIN_ARGS) > "$(RUN_DIR)/train.out" 2>&1 & echo "$$!" > "$(RUN_DIR)/train.pid"
+	@echo -e "$(GREEN)[SUCCESS] 全量训练已在后台启动 (PID: $$(cat "$(RUN_DIR)/train.pid"))$(RESET)"
+	@echo "实时日志: tail -f $(RUN_DIR)/train.out"
+train-status: ## 查看当前快照训练进程状态与最新日志
+	@if [ -f "$(RUN_DIR)/train.pid" ] && ps -p $$(cat "$(RUN_DIR)/train.pid") >/dev/null 2>&1; then \
+		echo -e "$(GREEN)[RUNNING] 训练正在运行中 (PID: $$(cat "$(RUN_DIR)/train.pid"), RUN_DIR=$(RUN_DIR))$(RESET)"; \
+		tail -n 15 "$(RUN_DIR)/train.out"; \
+	else \
+		echo -e "$(YELLOW)[IDLE] $(RUN_DIR) 暂无运行中的训练进程$(RESET)"; \
+		if [ -f "$(RUN_DIR)/train.out" ]; then \
+			echo "最近一次日志尾部:"; \
+			tail -n 15 "$(RUN_DIR)/train.out"; \
+		fi; \
+	fi
+
+train-mac: ## 在 Mac Studio MPS 上启动模型训练调度 (legacy)
 	@./scripts/train_mac_studio.sh
 
 train-resume: ## 从已有 Checkpoint 断点继续训练 (RESUME=runs/.../checkpoint_latest.pt)
 	@if [ -z "$(RESUME)" ]; then \
-		echo -e "$(RED)[ERROR] 请指定权重路径: make train-resume RESUME=runs/.../checkpoint_latest.pt$(RESET)"; \
+		echo -e "$(RED)[ERROR] 请指定权重路径: make train-resume RESUME=runs/baseline/checkpoint_latest.pt$(RESET)"; \
 		exit 1; \
 	fi
-	@./scripts/train_mac_studio.sh --resume "$(RESUME)"
-
+	@$(MAKE) train SNAP="$(SNAP)" RUN_DIR="$(RUN_DIR)" DEVICE="$(DEVICE)" STEPS="$(STEPS)" GAN_START="$(GAN_START)" HALF_LIFE="$(HALF_LIFE)" TEACHER_HOLD="$(TEACHER_HOLD)" TEACHER_RAMP="$(TEACHER_RAMP)" RESUME="$(RESUME)"
 ##@ 6. 模型导出与多端同步 (Export: ONNX / Web / Android)
 
 export-onnx: ## 导出 PyTorch Checkpoint 为纯静态 ONNX 模型

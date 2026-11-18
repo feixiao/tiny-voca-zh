@@ -23,41 +23,7 @@ DEFAULT_MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
 BATCH = 8
 
 
-def normalize_chinese_text(text: str) -> str:
-    """Normalize text for Character Error Rate comparison."""
-    import re
-    import zhconv
-    from tiny_voca_zh.tn import normalize_text
-    norm = normalize_text(text)
-    # Convert Traditional Chinese to Simplified Chinese
-    norm = zhconv.convert(norm, "zh-cn")
-    # Remove all punctuation and whitespace
-    return re.sub(r'[^\w\u4e00-\u9fff]', '', norm)
-
-
-def character_error_rate(reference: str, hypothesis: str) -> float:
-    """Compute Levenshtein Character Error Rate (CER)."""
-    r = list(normalize_chinese_text(reference))
-    h = list(normalize_chinese_text(hypothesis))
-    if not r:
-        return 0.0 if not h else 1.0
-
-    n, m = len(r), len(h)
-    dp = [[0] * (m + 1) for _ in range(n + 1)]
-    for i in range(n + 1):
-        dp[i][0] = i
-    for j in range(m + 1):
-        dp[0][j] = j
-
-    for i in range(1, n + 1):
-        for j in range(1, m + 1):
-            cost = 0 if r[i - 1] == h[j - 1] else 1
-            dp[i][j] = min(
-                dp[i - 1][j] + 1,       # deletion
-                dp[i][j - 1] + 1,       # insertion
-                dp[i - 1][j - 1] + cost # substitution
-            )
-    return dp[n][m] / len(r)
+from tiny_voca_zh.asr import compute_cer as character_error_rate, load_asr, transcribe_asr
 
 
 def main():
@@ -117,12 +83,10 @@ def main():
     # ASR model for screening
     asr = None
     try:
-        from faster_whisper import WhisperModel
-        print("[INFO] Loaded Faster-Whisper for Chinese ASR screening")
-        asr = WhisperModel("base", device="cpu", compute_type="int8")
+        asr = load_asr(backend="auto", device="cpu")
+        print(f"[INFO] Loaded {asr.model_name} for prompt-free Chinese ASR screening")
     except Exception as e:
-        print(f"[INFO] Faster-Whisper not available for screening ({e}), will skip ASR thresholding.")
-
+        print(f"[INFO] Unified ASR unavailable for screening ({e}), will skip ASR thresholding.")
     # Filter pending jobs
     pending_jobs = []
     for job in jobs:
@@ -180,18 +144,12 @@ def main():
 
                 # Level 1: ASR CER screening
                 cer = 0.0
+                transcript = None
                 if asr and not reasons:
                     try:
-                        import scipy.signal
-                        from tiny_voca_zh.tn import normalize_text
-                        norm_text = normalize_text(text)
-                        wave_16k = scipy.signal.resample(wave, int(len(wave) * 16000 / rate)).astype(np.float32)
-                        segments, _ = asr.transcribe(
-                            wave_16k, language="zh", beam_size=3,
-                            initial_prompt=norm_text
-                        )
-                        transcript = "".join(s.text for s in segments)
-                        cer = character_error_rate(norm_text, transcript)
+                        asr_res = transcribe_asr(asr, wave, sample_rate=rate)
+                        transcript = asr_res.text
+                        cer = character_error_rate(text, transcript)
                         if cer > args.cer_threshold:
                             reasons.append(f"asr_cer_too_high_{cer:.2f}")
                     except Exception as e:

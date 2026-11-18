@@ -117,3 +117,68 @@ def test_quality_probe():
     assert 0.0 <= qc.voicing_flip_accuracy <= 1.0
     assert qc.eos_ratio < 0.25
     assert qc.passed is True
+
+
+def test_align_chars_dp_pinyin_homophones():
+    text_chars = ["再", "见", "的", "人"]
+    asr_chars = [
+        {"char": "在", "start": 10, "end": 22},
+        {"char": "见", "start": 22, "end": 35},
+        {"char": "地", "start": 35, "end": 45},
+        {"char": "人", "start": 45, "end": 60},
+    ]
+    res = _align_chars_dp(text_chars, asr_chars, lead_f=4, trail_f=4, total_frames=70)
+    assert [(r["start"], r["end"]) for r in res] == [(10, 22), (22, 35), (35, 45), (45, 60)]
+
+
+def test_align_audio_durations_snaps_punct_to_silence_valleys():
+    cfg = Config()
+    text = "你好，世界。"
+    p = phonemize(text)
+    tokens = list(p.tokens)
+    # Construct 200 frames: lead silence [0:10], speech [10:70], comma valley [70:105], speech [105:180], trail silence [180:200]
+    total_frames = 200
+    audio = np.zeros(total_frames * cfg.hop, dtype=np.float32)
+    t = np.arange(total_frames * cfg.hop) / cfg.sample_rate
+    tone = 0.4 * np.sin(2 * np.pi * 200.0 * t)
+    audio[10 * cfg.hop : 70 * cfg.hop] = tone[10 * cfg.hop : 70 * cfg.hop]
+    audio[105 * cfg.hop : 180 * cfg.hop] = tone[105 * cfg.hop : 180 * cfg.hop]
+
+    class _MockTok:
+        def __init__(self, text, s, e):
+            self.text, self.start_sec, self.end_sec = text, s, e
+
+    class _MockRes:
+        def __init__(self, toks):
+            self.tokens = toks
+
+    from tiny_voca_zh.asr import ASRBackend
+
+    mock_asr = ASRBackend("paraformer", None, "mock")
+    # Deliberately give slightly noisy ASR boundaries around the comma and final period
+    sec = lambda f: f * cfg.hop / cfg.sample_rate
+    mock_tokens = [
+        _MockTok("你", sec(10), sec(40)),
+        _MockTok("好", sec(40), sec(65)),
+        _MockTok("世", sec(98), sec(135)),
+        _MockTok("界", sec(135), sec(174)),
+    ]
+    import tiny_voca_zh.asr as asr_mod
+
+    orig_fn = asr_mod.transcribe_asr
+    asr_mod.transcribe_asr = lambda *a, **kw: _MockRes(mock_tokens)
+    try:
+        durations = align_audio_durations(audio, cfg.sample_rate, cfg.hop, tokens, text, asr_model=mock_asr)
+    finally:
+        asr_mod.transcribe_asr = orig_fn
+
+    assert sum(durations) == total_frames
+    comma_idx = tokens.index(",")
+    period_idx = tokens.index(".")
+    comma_start = sum(durations[:comma_idx])
+    comma_end = comma_start + durations[comma_idx]
+    period_start = sum(durations[:period_idx])
+    # Comma must capture the silence valley (>= 25 frames, within [68, 107]) and period must sit in trailing silence (>= 178)
+    assert durations[comma_idx] >= 25
+    assert comma_start >= 68 and comma_end <= 107
+    assert period_start >= 178
