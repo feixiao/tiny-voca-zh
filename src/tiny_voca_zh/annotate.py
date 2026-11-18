@@ -38,14 +38,16 @@ def main():
     out_manifest = args.output / f"{args.split}.jsonl"
     rejected_manifest = args.output / f"{args.split}.rejected.jsonl"
 
-    # Load texts
+    # Load texts and splits
     texts = {}
+    splits = {}
     with args.transcripts.open("r", encoding="utf-8") as f:
         for line in f:
             if line.strip():
                 item = json.loads(line)
                 texts[item["id"]] = item["text"]
-
+                if "split" in item:
+                    splits[item["id"]] = item["split"]
     # Load features
     feat_manifest = args.features / "features.jsonl"
     rows = []
@@ -71,6 +73,9 @@ def main():
             uid = row["id"]
             text = texts.get(uid) or texts.get(uid.rsplit("_", 1)[0])
             if not text:
+                continue
+            split_val = splits.get(uid) or splits.get(uid.rsplit("_", 1)[0], "train")
+            if args.split and args.split != "all" and split_val != args.split:
                 continue
             try:
                 p = phonemize(text)

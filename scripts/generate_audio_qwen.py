@@ -72,6 +72,8 @@ def main():
     parser.add_argument("--device", type=str, default=device_default)
     parser.add_argument("--batch-size", type=int, default=8, help="Batch size for audio generation (default: 8)")
     parser.add_argument("--seed", type=int, default=20261116)
+    parser.add_argument("--speaker-f1", type=str, default="serena", help="Qwen3-TTS speaker for F1 (default: serena)")
+    parser.add_argument("--speaker-m1", type=str, default="uncle_fu", help="Qwen3-TTS speaker for M1 (default: uncle_fu)")
     args = parser.parse_args()
 
     audio_dir = args.root / "audio"
@@ -139,7 +141,7 @@ def main():
         for b_idx in range(0, len(pending_jobs), batch_size):
             batch = pending_jobs[b_idx : b_idx + batch_size]
             batch_texts = [j["row"]["text"] for j in batch]
-            batch_speakers = ["serena" if j["voice"] == "F1" else "dylan" for j in batch]
+            batch_speakers = [args.speaker_f1 if j["voice"] == "F1" else args.speaker_m1 for j in batch]
 
             try:
                 waves, rate = model.generate_custom_voice(

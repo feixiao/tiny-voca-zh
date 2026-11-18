@@ -46,9 +46,9 @@ def extract_features(wave: np.ndarray, config: Config, speaker: str = "F1"):
 
     # Speaker-aware F0 tracking limits
     is_male = speaker.upper().startswith("M")
-    f0_min = 70.0 if is_male else 130.0
-    f0_max = 250.0 if is_male else 380.0
-    ref_hz = 140.0 if is_male else 230.0
+    f0_min = 65.0 if is_male else 120.0
+    f0_max = 290.0 if is_male else 380.0
+    ref_hz = 150.0 if is_male else 230.0
 
     try:
         import librosa
@@ -58,9 +58,9 @@ def extract_features(wave: np.ndarray, config: Config, speaker: str = "F1"):
             frame_length=c.n_fft, hop_length=c.hop, center=True, pad_mode="constant"
         )
         voiced_flag = np.nan_to_num(voiced_flag, nan=0.0)[:frames]
-        f0_clean = scipy.signal.medfilt(np.nan_to_num(f0, nan=ref_hz), kernel_size=3)
+        f0_clean = scipy.signal.medfilt(np.nan_to_num(f0, nan=ref_hz), kernel_size=3)[:frames]
         f0 = np.where(voiced_flag > 0.5, f0_clean, ref_hz)[:frames]
-    except Exception:
+    except Exception as e:
         f0 = np.full(frames, ref_hz, dtype=np.float32)
         voiced_flag = (energy.numpy() > -6.0).astype(np.float32)
 

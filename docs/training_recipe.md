@@ -44,8 +44,8 @@ python scripts/generate_audio_qwen.py \
 ```
 
 ### 核心机制：
-1. **声音克隆 (Voice Cloning)**：指定两段 3~5 秒的清晰普通话音频（如女性发音人 `F1.wav` 和男性发音人 `M1.wav`）作为音色 Prompt。
-2. **ASR 自动筛查 (Screening)**：利用 Whisper 或 FunASR 识别合成出的音频，剔除字错误率（CER）高于 10% 的幻觉或含混片段。
+1. **发音人配置与音色克隆 (Speaker & Voice Cloning)**：默认使用 `CustomVoice` 内置发音人（`serena` 为 F1 女声，`uncle_fu` 为 M1 成熟普通话男声）；亦可使用 `Base` 模型传入 3~5 秒参考音频（`F1.wav`、`M1.wav`）进行零样本音色克隆（详见 [mac_studio_training_guide.md](mac_studio_training_guide.md#21-qwen3-tts-customvoice-内置-speaker-清单与选型依据)）。
+2. **ASR 自动筛查 (Screening)**：利用 Whisper 或 FunASR 识别合成出的音频，剔除字错误率（CER）高于阈值的幻觉或含混片段。
 3. **峰值标准化 (Peak Normalization)**：标准化到 `0.95`，保存为 24 kHz 采样率的 PCM WAV/FLAC。
 4. **断点续跑 (Resumable)**：内部使用 SQLite 数据库记录已生成条目，随时可安全中断与恢复。
 

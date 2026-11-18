@@ -148,6 +148,7 @@ fi
 # Stage 4: Mandarin G2P & Duration Forced Alignment Annotation
 # ------------------------------------------------------------------------------
 TRAIN_JSONL="$ANNOTATIONS_DIR/train.jsonl"
+VAL_JSONL="$ANNOTATIONS_DIR/validation.jsonl"
 if [ ! -f "$TRAIN_JSONL" ]; then
     echo ""
     echo "[Stage 4/5] Aligning Chinese phonemes and frame durations..."
@@ -155,8 +156,15 @@ if [ ! -f "$TRAIN_JSONL" ]; then
         --features "$FEATURES_DIR" \
         --transcripts "$MANIFEST_FILE" \
         --output "$ANNOTATIONS_DIR" \
-        --split train
-    echo "[Stage 4/5] Annotation complete -> $TRAIN_JSONL"
+        --split train \
+        --strict-qc
+    $PYTHON -m tiny_voca_zh.annotate \
+        --features "$FEATURES_DIR" \
+        --transcripts "$MANIFEST_FILE" \
+        --output "$ANNOTATIONS_DIR" \
+        --split validation \
+        --strict-qc
+    echo "[Stage 4/5] Annotation complete -> $TRAIN_JSONL (and $VAL_JSONL)"
 else
     echo "[Stage 4/5] Found existing annotations -> $TRAIN_JSONL"
 fi
@@ -179,6 +187,9 @@ if [ -n "$RESUME_CKPT" ]; then
 elif [ -f "$LEGACY_CKPT" ]; then
     echo "  - Warm Start: $LEGACY_CKPT (vocoder frozen for first 2000 steps)"
     EXTRA_ARGS+=(--legacy-warm-start "$LEGACY_CKPT" --freeze-vocoder-steps 2000)
+fi
+if [ -f "$VAL_JSONL" ]; then
+    EXTRA_ARGS+=(--validation "$VAL_JSONL")
 fi
 
 $PYTHON -m tiny_voca_zh.train \

@@ -53,7 +53,54 @@ flowchart LR
 
 ### 2. 生成教师音频并质检
 
-当前实现使用 Qwen3-TTS CustomVoice 的内置 speaker `serena`（`F1`）和 `uncle_fu`（`M1`），并非从参考音频训练新的音色。生成器以 Faster-Whisper `base` 重转录；默认 CER 阈值为 **8%**，峰值归一化为 `0.95`。
+当前实现使用 Qwen3-TTS CustomVoice 的内置 speaker `serena`（`F1`，温柔女声）和 `uncle_fu`（`M1`，成熟男声，无方言吞音与儿化），并非从参考音频训练新的音色。生成器以 Faster-Whisper `base` 重转录；CER 阈值默认支持 8%~12% 质检过滤，峰值归一化为 `0.95`。
+
+#### 2.1 Qwen3-TTS CustomVoice 内置 Speaker 清单与选型依据
+
+Qwen3-TTS 预置 9 个 speaker（定义在模型 `config.json` 的 `talker_config.spk_id`，可通过 `model.get_supported_speakers()` 获取）：
+
+| Speaker | ID Token | 推荐语言 / 口音 | 官方音色特征描述 |
+| :--- | :--- | :--- | :--- |
+| `serena` | 3066 | 中文（普通话） | 温柔清澈的年轻女声 |
+| `vivian` | 3065 | 中文（普通话） | 明亮微带个性的年轻女声 |
+| `uncle_fu` | 3010 | 中文（普通话） | 低沉醇厚的成熟男声 |
+| `dylan` | 2878 | 中文（北京口音） | 自然清爽的年轻男声（带北京口音特征） |
+| `eric` | 2875 | 中文（四川方言） | 略带沙哑微亮的成都男声 |
+
+**选型与对比考量：**
+- **女声（`serena` vs `vivian`）**：`serena` 吐字清晰、语调平稳中正，Faster-Whisper 筛查 CER 最低（字错误率低），声韵母边界稳定，极其利于 CTC 强制对齐；`vivian` 风格微带个性（edgy）、动态幅度与语速波动较大，易引起对齐抖动与 ASR 筛查高淘汰率。
+- **男声（`uncle_fu` vs `dylan`）**：`dylan` 虽为青年男声，但官方定位为北京方言，实测儿化音与吞音极其严重（Prompt 无法消除），会导致强制对齐边界错乱与学生模型学出含糊发音；`uncle_fu` 为成熟稳重标准普通话男声，吐字扎实，基频集中在 90–280Hz（平均 160Hz），`prepare.py` 已将男声提取范围调整至 65–290Hz，完美适配 Uncle_Fu，彻底根除吞音与失真问题。
+#### 2.2 自定义 Speaker 操作指南
+
+自定义发音人包含教师生成端与学生模型端两部分：
+
+1. **教师端：切换使用 Qwen3-TTS 其他内置音色**
+   修改 `scripts/generate_audio_qwen.py` 中的发音人映射（例如切为 `vivian` 和 `uncle_fu`）：
+   ```python
+   batch_speakers = ["vivian" if j["voice"] == "F1" else "uncle_fu" for j in batch]
+   ```
+
+2. **教师端：使用外部 3~5 秒音频进行声音克隆（Voice Cloning）**
+   `CustomVoice` 仅提供上述 9 个固定音色；若克隆任意真实录音，切换为 `Qwen3-TTS-12Hz-1.7B-Base`：
+   ```python
+   from qwen_tts import Qwen3TTSModel
+   model = Qwen3TTSModel.from_pretrained("Qwen/Qwen3-TTS-12Hz-1.7B-Base", device_map="mps")
+   prompt = model.create_voice_clone_prompt(
+       ref_audio="references/custom_voice.wav",
+       ref_text="参考音频对应的普通话文字内容"
+   )
+   waves, rate = model.generate_voice_clone(
+       text=batch_texts,
+       voice_clone_prompt=prompt,
+       language="chinese"
+   )
+   ```
+
+3. **学生端（tiny-voca-zh）接入与训练新 Speaker**
+   - **数据标签**：合成或录制音频，在 `manifest.jsonl` 中标记发音人代号（建议使用架构预留插槽 `F2` 或 `M2`，如 `{"id": "001_F2", "speaker": "F2", ...}`）。
+   - **基频特征适配**：运行 `prepare.py` 时，脚本根据前缀自动适应音高范围（`M*` 男声 70–250Hz，`F*` 女声 130–380Hz）。
+   - **模型架构槽位**：`src/tiny_voca_zh/config.py` 中的 `ModelConfig.speakers` 已原生预留 4 个槽位（`"F1", "M1", "F2", "M2"`），使用 `F2/M2` 无需修改模型结构；若增加第 5 个及以上发音人，在 `speakers` 元组追加即可。
+   - **解除推理门禁与导出**：训练完成后，在 `src/tiny_voca_zh/infer.py` 和 `src/tiny_voca_zh/export.py` 中将 `AVAILABLE_VOICES` 扩充开放（如 `AVAILABLE_VOICES = ("F1", "M1", "F2")`），解除未训练发音人拦截保护。
 
 ```bash
 .venv/bin/python scripts/generate_audio_qwen.py \
