@@ -13,14 +13,14 @@ PIP := $(shell if [ -f $(VENV)/bin/pip ]; then echo $(VENV)/bin/pip; else echo p
 PYTEST := $(shell if [ -f $(VENV)/bin/pytest ]; then echo $(VENV)/bin/pytest; else echo pytest; fi)
 
 # Audio & Synthesis Defaults
-CHECKPOINT ?= weights/tiny-voca-zh.pt
+SNAP ?= data/snapshots/baseline
+AUDIO_ROOT ?= data/qwen_synthetic_dataset
+RUN_DIR ?= runs/$(notdir $(SNAP))
+CHECKPOINT ?= $(shell if [ -f $(RUN_DIR)/checkpoint_latest.pt ]; then echo $(RUN_DIR)/checkpoint_latest.pt; elif [ -f weights/tiny-voca-zh.pt ]; then echo weights/tiny-voca-zh.pt; else echo ""; fi)
 VOICE ?= F1
 TEXT ?= 你好！欢迎使用汉语超轻量级语音合成系统。
 OUTPUT ?= output.wav
 DEVICE ?= $(shell [ "$$(uname -s)" = "Darwin" ] && echo mps || echo cpu)
-SNAP ?= data/snapshots/baseline
-AUDIO_ROOT ?= data/qwen_synthetic_dataset
-RUN_DIR ?= runs/$(notdir $(SNAP))
 STEPS ?= 40000
 GAN_START ?= 6000
 HALF_LIFE ?= 30000
@@ -318,20 +318,21 @@ train-resume: ## 从已有 Checkpoint 断点继续训练 (RESUME=runs/.../checkp
 ##@ 6. 模型导出与多端同步 (Export: ONNX / Web / Android)
 
 export-onnx: ## 导出 PyTorch Checkpoint 为纯静态 ONNX 模型
-	@echo -e "$(CYAN)[EXPORT] 正在导出 ONNX 模型至 weights/tiny_voca_zh.onnx...$(RESET)"
+	@echo -e "$(CYAN)[EXPORT] 正在导出 ONNX 模型至 weights/tiny-voca-zh.onnx...$(RESET)"
 	@mkdir -p weights
 	@$(PYTHON) -m tiny_voca_zh.export \
 		--checkpoint "$(CHECKPOINT)" \
-		--output "weights/tiny_voca_zh.onnx"
-	@echo -e "$(GREEN)[SUCCESS] ONNX 导出成功: weights/tiny_voca_zh.onnx$(RESET)"
+		--output "weights/tiny-voca-zh.onnx"
+	@cp weights/tiny-voca-zh.onnx weights/tiny_voca_zh.onnx 2>/dev/null || true
+	@cp weights/tiny-voca-zh.json weights/tiny_voca_zh.json 2>/dev/null || true
+	@echo -e "$(GREEN)[SUCCESS] ONNX 导出成功: weights/tiny-voca-zh.onnx$(RESET)"
 
 export-web: export-onnx ## 导出 ONNX 模型并同步资产到 web/public/assets
 	@echo -e "$(CYAN)[SYNC] 同步模型和前端词典到 web/public/assets...$(RESET)"
 	@mkdir -p web/public/assets
-	@cp weights/tiny_voca_zh.onnx web/public/assets/model.onnx
-	@cp weights/tiny_voca_zh.onnx web/public/assets/tiny-voca-zh.onnx
+	@cp weights/tiny-voca-zh.onnx web/public/assets/model.onnx
+	@cp weights/tiny-voca-zh.onnx web/public/assets/tiny-voca-zh.onnx
 	@echo -e "$(GREEN)[SUCCESS] Web 资产同步完成$(RESET)"
-
 export-android: export-web ## 同步模型和词典资产到 Android 工程 assets
 	@echo -e "$(CYAN)[SYNC] 同步资产到 Android app/src/main/assets...$(RESET)"
 	@bash android/copy_assets.sh
