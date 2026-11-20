@@ -342,7 +342,11 @@ def cmd_alignment(args) -> int:
     consonant_total = 0
     consonant_le1 = 0
     clause_candidates = []
-
+    f0_audit_counts: dict[str, int] = {}
+    f0_audit_stats: dict[str, dict[str, int]] = {}
+    f0_limit = getattr(args, "f0_limit", 60)
+    max_f0_error = getattr(args, "max_f0_error", 0.10)
+    win_f0 = np.hanning(2048)
     for rec in acc_rows:
         spk = rec.get("speaker", "F1")
         toks = rec["tokens_text"]
@@ -372,6 +376,41 @@ def cmd_alignment(args) -> int:
 
         if internal_punct_cuts and len(clause_candidates) < args.clause_limit:
             clause_candidates.append((rec, stored["wave"].numpy().astype(np.float32), internal_punct_cuts))
+
+        if f0_audit_counts.get(spk, 0) < f0_limit:
+            f0_audit_counts[spk] = f0_audit_counts.get(spk, 0) + 1
+            wave_f0 = stored["wave"].numpy().astype(np.float32)
+            pros_f0 = stored["prosody"].numpy()
+            f0_stored = cfg.pitch_reference_hz * np.exp(pros_f0[:, 0])
+            voiced_stored = pros_f0[:, 1] > 0.5
+            padded_wave = np.pad(wave_f0, (1024, 1024))
+
+            cur_v = 0
+            spk_stats = f0_audit_stats.setdefault(spk, {"strong": 0, "err": 0})
+            for tok, dur in zip(toks, durs):
+                if tok in vowel_set:
+                    for fi in range(cur_v, min(cur_v + dur, len(f0_stored))):
+                        seg = padded_wave[fi * cfg.hop : fi * cfg.hop + 2048] * win_f0
+                        rms = float(np.sqrt(np.mean(seg**2)))
+                        if rms < 0.02:
+                            continue
+                        ac = np.correlate(seg, seg, mode="full")
+                        mid = len(ac) // 2
+                        ac_norm = ac[mid:] / (ac[mid] + 1e-12)
+                        lag_min = int(cfg.sample_rate / 450)
+                        lag_max = int(cfg.sample_rate / 50)
+                        peak_lag = lag_min + int(np.argmax(ac_norm[lag_min : lag_max + 1]))
+                        if ac_norm[peak_lag] > 0.5:
+                            spk_stats["strong"] += 1
+                            if not voiced_stored[fi]:
+                                spk_stats["err"] += 1
+                            else:
+                                f0_ac = cfg.sample_rate / peak_lag
+                                st_diff = 12 * abs(float(np.log2(f0_stored[fi] / f0_ac)))
+                                st_oct = min(st_diff, abs(st_diff - 12))
+                                if st_oct > 2.0:
+                                    spk_stats["err"] += 1
+                cur_v += dur
 
     median_vowel = {spk: float(np.median(vals)) for spk, vals in internal_vowels_by_spk.items() if vals}
     vowel_total = sum(len(v) for v in internal_vowels_by_spk.values())
@@ -436,12 +475,18 @@ def cmd_alignment(args) -> int:
                 )
                 listen_exported.append(rec["id"])
 
+    f0_error_rates = {}
+    for spk, s in sorted(f0_audit_stats.items()):
+        f0_error_rates[spk] = round(s["err"] / s["strong"], 4) if s["strong"] else 0.0
+    f0_error_ok = all(rate <= max_f0_error for rate in f0_error_rates.values()) if f0_error_rates else True
+
     checks = {
         "punct_above_p30_le_0.05": punct_above_p30_frac <= 0.05,
         "vowel_outlier_le_0.01": vowel_outlier_frac <= 0.01,
         "consonant_le1_le_0.05": consonant_le1_frac <= 0.05,
         "clause_cer_diff_le_0.05": mean_clause_diff <= 0.05,
         "speaker_rejection_ratio_le_2.0": spk_rej_ratio <= 2.0,
+        f"f0_error_rate_le_{max_f0_error}": f0_error_ok,
     }
     report = {
         "gate": "G1_alignment",
@@ -460,6 +505,8 @@ def cmd_alignment(args) -> int:
             "rejection_counts": rej_counts,
             "rejection_rates": rej_rates,
             "speaker_rejection_ratio": round(spk_rej_ratio, 3),
+            "f0_audit_counts": f0_audit_counts,
+            "f0_error_rates": f0_error_rates,
         },
         "listen_exported": listen_exported,
         "checks": checks,
@@ -827,6 +874,8 @@ def main() -> int:
     p_al.add_argument("--sample-count", type=int, default=5)
     p_al.add_argument("--listen-dir", type=Path, default=None)
     p_al.add_argument("--output", type=Path, default=None)
+    p_al.add_argument("--f0-limit", type=int, default=60)
+    p_al.add_argument("--max-f0-error", type=float, default=0.10)
 
     p_mo = sub.add_parser("make-overfit-subset")
     p_mo.add_argument("--train", type=Path, required=True)

@@ -87,6 +87,7 @@ def test_phonetic_voicing_constraints():
 
 
 def test_pause_gate_silences_non_phone_frames():
+    torch.manual_seed(42)
     cfg = Config()
     model = TinyVocaZh(cfg).eval()
     # Force non-phone pause tokens (<bos>, ',', '.', <eos>) to be present with 6 frames each

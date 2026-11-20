@@ -46,10 +46,10 @@ def extract_features(wave: np.ndarray, config: Config, speaker: str = "F1"):
 
     # Speaker-aware F0 tracking limits and HMM voicing sensitivity
     is_male = speaker.upper().startswith("M")
-    f0_min = 60.0 if is_male else 120.0
-    f0_max = 185.0 if is_male else 380.0
-    ref_hz = 125.0 if is_male else 220.0
-    pyin_frame_length = 2048 if is_male else c.n_fft
+    f0_min = 60.0 if is_male else 100.0
+    f0_max = 320.0 if is_male else 400.0
+    ref_hz = 160.0 if is_male else 220.0
+    pyin_frame_length = c.n_fft
 
     energy_np = energy.numpy()[:frames]
     energy_gate = energy_np > max(-6.0, float(np.percentile(energy_np, 95)) - 3.8)
@@ -202,8 +202,11 @@ def main():
     from concurrent.futures import ProcessPoolExecutor
     print(f"Extracting features across {max_workers} worker processes...")
     with ProcessPoolExecutor(max_workers=max_workers) as pool:
-        results = list(pool.map(_process_one, jobs, chunksize=16))
-
+        results = []
+        for i, r in enumerate(pool.map(_process_one, jobs, chunksize=16)):
+            results.append(r)
+            if (i + 1) % 2000 == 0 or (i + 1) == len(jobs):
+                print(f"[prepare] {i + 1}/{len(jobs)} ({((i + 1)/len(jobs))*100:.1f}%) features extracted...")
     written = 0
     with out_manifest.open("w", encoding="utf-8") as stream:
         for r in results:

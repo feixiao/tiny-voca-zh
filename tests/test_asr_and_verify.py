@@ -133,3 +133,29 @@ def test_provenance_and_alignment_cli_on_synthetic_snapshot(tmp_path):
     )
     out = json.loads(res.stdout)
     assert out["passed"] is True
+
+def test_male_f0_extraction_range():
+    cfg = Config()
+    sr = cfg.sample_rate
+    dur = 1.0
+    t = np.linspace(0, dur, int(sr * dur), endpoint=False, dtype=np.float32)
+
+    # Test 1: Male voice at 240 Hz (previously clamped or halved by 185 Hz cap)
+    wave_240 = 0.4 * np.sin(2 * np.pi * 240.0 * t)
+    feats_240 = extract_features(wave_240, cfg, speaker="M1")
+    f0_240 = (cfg.pitch_reference_hz * np.exp(feats_240["prosody"][:, 0].numpy()))
+    voiced_240 = feats_240["prosody"][:, 1].numpy() > 0.5
+    assert voiced_240.mean() > 0.7, "240 Hz periodic wave must be marked voiced for M1"
+    median_f0_240 = float(np.median(f0_240[voiced_240]))
+    semitone_diff_240 = 12 * abs(np.log2(median_f0_240 / 240.0))
+    assert semitone_diff_240 < 1.0, f"Expected ~240 Hz, got {median_f0_240:.1f} Hz (diff {semitone_diff_240:.2f} st)"
+
+    # Test 2: Male voice at 110 Hz (low pitch retention)
+    wave_110 = 0.4 * np.sin(2 * np.pi * 110.0 * t)
+    feats_110 = extract_features(wave_110, cfg, speaker="M1")
+    f0_110 = (cfg.pitch_reference_hz * np.exp(feats_110["prosody"][:, 0].numpy()))
+    voiced_110 = feats_110["prosody"][:, 1].numpy() > 0.5
+    assert voiced_110.mean() > 0.7, "110 Hz periodic wave must be marked voiced for M1"
+    median_f0_110 = float(np.median(f0_110[voiced_110]))
+    semitone_diff_110 = 12 * abs(np.log2(median_f0_110 / 110.0))
+    assert semitone_diff_110 < 1.0, f"Expected ~110 Hz, got {median_f0_110:.1f} Hz (diff {semitone_diff_110:.2f} st)"
