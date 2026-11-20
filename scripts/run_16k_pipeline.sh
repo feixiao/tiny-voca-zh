@@ -46,7 +46,8 @@ $PYTHON scripts/generate_audio_qwen.py \
     --scripts "$CORPUS" \
     --root "$SYNTH_DIR" \
     --device "mps" \
-    --batch-size 8 \
+    --batch-size 16 \
+    --asr-workers 4 \
     --cer-threshold 0.05 \
     --speaker-f1 "serena" \
     --speaker-m1 "uncle_fu"
@@ -59,6 +60,7 @@ echo ""
 echo "[Stage 3/4] Extracting acoustic features (24kHz 80-Mel, pyin F0, Energy)..."
 $PYTHON -m tiny_voca_zh.prepare \
     --inputs "$SYNTH_DIR/audio" \
+    --manifest "$MANIFEST" \
     --output "$FEAT_DIR"
 echo "[Stage 3/4] Acoustic feature extraction complete -> $FEAT_DIR"
 

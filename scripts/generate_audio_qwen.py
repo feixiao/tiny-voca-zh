@@ -20,10 +20,62 @@ import soundfile as sf
 import torch
 
 DEFAULT_MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
-BATCH = 8
+BATCH = 16
 
 
 from tiny_voca_zh.asr import compute_cer as character_error_rate, load_asr, transcribe_asr
+
+def _screen_single_clip(job, raw_wave, rate, asr, cer_threshold):
+    clip_id = job["id"]
+    row = job["row"]
+    text = row["text"]
+    voice = job["voice"]
+
+    wave = np.asarray(raw_wave, dtype=np.float32)
+    duration = len(wave) / rate
+    peak = float(np.max(np.abs(wave))) if len(wave) else 0.0
+    rms = float(np.sqrt(np.mean(wave ** 2))) if len(wave) else 0.0
+
+    # Level 2: Acoustic screening
+    reasons = []
+    if duration < 0.5 or duration > 35:
+        reasons.append("duration_out_of_range")
+    if peak < 1e-4:
+        reasons.append("silent_audio")
+    if peak >= 0.999:
+        reasons.append("clipping_distortion")
+    if rms < 0.005:
+        reasons.append("low_snr_energy")
+
+    # Level 1: ASR CER screening
+    cer = 0.0
+    transcript = None
+    if asr and not reasons:
+        try:
+            asr_res = transcribe_asr(asr, wave, sample_rate=rate)
+            transcript = asr_res.text
+            cer = character_error_rate(text, transcript)
+            if cer > cer_threshold:
+                reasons.append(f"asr_cer_too_high_{cer:.2f}")
+        except Exception as e:
+            reasons.append(f"asr_eval_error_{e}")
+    elif not asr and not reasons:
+        reasons.append("unscreened_asr_unavailable")
+
+    status = "accepted" if not reasons else "rejected"
+    return {
+        "clip_id": clip_id,
+        "row": row,
+        "text": text,
+        "voice": voice,
+        "wave": wave,
+        "duration": duration,
+        "peak": peak,
+        "status": status,
+        "reasons": reasons,
+        "cer": cer,
+        "transcript": transcript,
+    }
 
 
 def main():
@@ -36,11 +88,17 @@ def main():
     parser.add_argument("--cer-threshold", type=float, default=0.05, help="Maximum allowed Character Error Rate (default: 0.05)")
     device_default = "cuda:0" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
     parser.add_argument("--device", type=str, default=device_default)
-    parser.add_argument("--batch-size", type=int, default=8, help="Batch size for audio generation (default: 8)")
+    parser.add_argument("--batch-size", type=int, default=16, help="Batch size for audio generation (default: 16)")
+    parser.add_argument("--asr-workers", type=int, default=4, help="Worker threads for concurrent ASR screening (default: 4)")
     parser.add_argument("--seed", type=int, default=20261116)
     parser.add_argument("--speaker-f1", type=str, default="serena", help="Qwen3-TTS speaker for F1 (default: serena)")
     parser.add_argument("--speaker-m1", type=str, default="uncle_fu", help="Qwen3-TTS speaker for M1 (default: uncle_fu)")
+    parser.add_argument("--max-attempts", type=int, default=1, help="Max generation attempts per clip (default: 1)")
     args = parser.parse_args()
+
+    import logging
+    logging.getLogger("qwen_tts.core.models.configuration_qwen3_tts").setLevel(logging.WARNING)
+    logging.getLogger("transformers.generation.utils").setLevel(logging.WARNING)
 
     audio_dir = args.root / "audio"
     audio_dir.mkdir(parents=True, exist_ok=True)
@@ -59,6 +117,28 @@ def main():
     jobs = [{"id": f"{row['id']}_{v}", "voice": v, "row": row} for row in rows for v in voices]
 
     print(f"Total jobs to process: {len(jobs)} ({len(rows)} texts x {len(voices)} voices)")
+
+    # Filter pending jobs before loading heavy models
+    pending_jobs = []
+    for job in jobs:
+        clip_id = job["id"]
+        out_audio = audio_dir / f"{clip_id}.wav"
+        cur = db.execute("SELECT status, attempts FROM clips WHERE id=?", (clip_id,))
+        res = cur.fetchone()
+        if res:
+            status, attempts = res[0], res[1] or 1
+            if status == "accepted" and out_audio.exists():
+                continue
+            if attempts >= args.max_attempts:
+                continue
+        pending_jobs.append(job)
+
+    print(f"Pending jobs to generate: {len(pending_jobs)} / {len(jobs)}")
+    if not pending_jobs:
+        cur = db.execute("SELECT count(*) FROM clips WHERE status='accepted'")
+        accepted_count = cur.fetchone()[0]
+        print(f"Generation complete. Total accepted clips: {accepted_count} -> {manifest_path}")
+        return
 
     # Check backend
     use_qwen = False
@@ -87,18 +167,6 @@ def main():
         print(f"[INFO] Loaded {asr.model_name} for prompt-free Chinese ASR screening")
     except Exception as e:
         print(f"[INFO] Unified ASR unavailable for screening ({e}), will skip ASR thresholding.")
-    # Filter pending jobs
-    pending_jobs = []
-    for job in jobs:
-        clip_id = job["id"]
-        out_audio = audio_dir / f"{clip_id}.wav"
-        cur = db.execute("SELECT status FROM clips WHERE id=?", (clip_id,))
-        res = cur.fetchone()
-        if not (res and res[0] == "accepted" and out_audio.exists()):
-            pending_jobs.append(job)
-
-    print(f"Pending jobs to generate: {len(pending_jobs)} / {len(jobs)}")
-
     accepted_count = 0
     batch_size = args.batch_size
     with manifest_path.open("a", encoding="utf-8") as manifest_file:
@@ -119,45 +187,32 @@ def main():
                 print(f"[ERROR] Batch generation failed: {e}")
                 continue
 
-            for job, raw_wave in zip(batch, waves):
-                clip_id = job["id"]
-                row = job["row"]
-                text = row["text"]
-                voice = job["voice"]
+            if args.asr_workers > 1 and len(batch) > 1:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(args.asr_workers, len(batch))) as executor:
+                    screened = list(executor.map(
+                        lambda item: _screen_single_clip(item[0], item[1], rate, asr, args.cer_threshold),
+                        zip(batch, waves)
+                    ))
+            else:
+                screened = [
+                    _screen_single_clip(job, raw_wave, rate, asr, args.cer_threshold)
+                    for job, raw_wave in zip(batch, waves)
+                ]
+
+            for item in screened:
+                clip_id = item["clip_id"]
+                row = item["row"]
+                text = item["text"]
+                voice = item["voice"]
+                wave = item["wave"]
+                duration = item["duration"]
+                peak = item["peak"]
+                status = item["status"]
+                reasons = item["reasons"]
+                cer = item["cer"]
+                transcript = item["transcript"]
                 out_audio = audio_dir / f"{clip_id}.wav"
 
-                wave = np.asarray(raw_wave, dtype=np.float32)
-                duration = len(wave) / rate
-                peak = float(np.max(np.abs(wave))) if len(wave) else 0.0
-                rms = float(np.sqrt(np.mean(wave ** 2))) if len(wave) else 0.0
-
-                # Level 2: Acoustic screening
-                reasons = []
-                if duration < 0.5 or duration > 35:
-                    reasons.append("duration_out_of_range")
-                if peak < 1e-4:
-                    reasons.append("silent_audio")
-                if peak >= 0.999:
-                    reasons.append("clipping_distortion")
-                if rms < 0.005:
-                    reasons.append("low_snr_energy")
-
-                # Level 1: ASR CER screening
-                cer = 0.0
-                transcript = None
-                if asr and not reasons:
-                    try:
-                        asr_res = transcribe_asr(asr, wave, sample_rate=rate)
-                        transcript = asr_res.text
-                        cer = character_error_rate(text, transcript)
-                        if cer > args.cer_threshold:
-                            reasons.append(f"asr_cer_too_high_{cer:.2f}")
-                    except Exception as e:
-                        reasons.append(f"asr_eval_error_{e}")
-                elif not asr and not reasons:
-                    reasons.append("unscreened_asr_unavailable")
-
-                status = "accepted" if not reasons else "rejected"
                 if status == "accepted" and peak > 0:
                     # Peak normalize to 0.95
                     norm_wave = wave * (0.95 / peak)
@@ -177,9 +232,19 @@ def main():
                     manifest_file.write(json.dumps(record, ensure_ascii=False) + "\n")
                     manifest_file.flush()
 
-                db.execute("INSERT OR REPLACE INTO clips(id, status, attempts, payload) VALUES(?,?,?,?)",
-                           (clip_id, status, 1, json.dumps({"cer": cer, "reasons": reasons, "transcript": transcript if asr else None, "teacher_model": args.model})))
-                db.commit()
+                cur = db.execute("SELECT attempts FROM clips WHERE id=?", (clip_id,))
+                prev = cur.fetchone()
+                cur_attempts = (prev[0] if prev and prev[0] else 0) + 1
+                db.execute(
+                    "INSERT OR REPLACE INTO clips(id, status, attempts, payload) VALUES(?,?,?,?)",
+                    (clip_id, status, cur_attempts, json.dumps({
+                        "cer": cer,
+                        "reasons": reasons,
+                        "transcript": transcript if asr else None,
+                        "teacher_model": args.model
+                    }))
+                )
+            db.commit()
             done_so_far = min(b_idx + len(batch), len(pending_jobs))
             print(f"[{done_so_far}/{len(pending_jobs)}] Generated batch. Accepted in this run: {accepted_count}")
 
