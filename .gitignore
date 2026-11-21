@@ -29,7 +29,13 @@ env/
 *.pt
 *.pth
 *.onnx
-weights/
+weights/*
+!weights/tiny-voca-zh.onnx
+!weights/tiny_voca_zh.onnx
+!weights/tiny-voca-zh.json
+!weights/tiny_voca_zh.json
+!web/public/assets/*.onnx
+!android/app/src/main/assets/model.onnx
 runs/
 annotations/
 features/

@@ -101,7 +101,7 @@
   ],
   "max_tokens": 512,
   "max_frames": 3000,
-  "step": 11000,
+  "step": 40000,
   "frontend": "tiny-voca-zh",
   "frontend_fingerprint": "aa21e0768715ace85401c45f7aa45350d561e9c3dc3ef90c4139b5c5198ea200",
   "inputs": [
