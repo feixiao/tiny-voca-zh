@@ -312,10 +312,10 @@ onmessage = async (e) => {
     let defaultPitchShift = 0.0;
     let defaultPitchRange = 1.0;
     const v = (voice || "F1").toUpperCase();
-    if (v === "M1" || v === "MALE" || v === "M" || v === "UNCLE_FU") {
+    if (v === "M1" || v === "MALE" || v === "M" || v === "UNCLE_FU" || v === "标准男声" || v === "男声") {
       voiceIdx = 1;
       defaultPitchShift = 0.0710;
-    } else if (v === "F1" || v === "FEMALE" || v === "F" || v === "SERENA") {
+    } else if (v === "F1" || v === "FEMALE" || v === "F" || v === "SERENA" || v === "标准女声" || v === "女声") {
       voiceIdx = 0;
       defaultPitchShift = -0.0265;
     } else if (v === "F2" || v === "YUJIE" || v === "VIVIAN" || v === "ELENA" || v === "御姐" || v === "御姐音") {

@@ -547,9 +547,10 @@ def _pick_diverse_rows(cand: list[dict], count: int) -> list[dict]:
 
 def cmd_make_overfit_subset(args) -> int:
     rows = _read_jsonl(args.train)
-    per_spk = args.count // 2
+    target_speakers = [s.strip().upper() for s in getattr(args, "speakers", "F1,M1").split(",") if s.strip()]
+    per_spk = args.count // len(target_speakers)
     picked = []
-    for spk in ("F1", "M1"):
+    for spk in target_speakers:
         cand = [r for r in rows if r.get("speaker") == spk]
         if len(cand) < per_spk:
             raise ValueError(f"Not enough {spk} rows ({len(cand)} < {per_spk}) in {args.train}")
@@ -882,6 +883,7 @@ def main() -> int:
     p_mo.add_argument("--train", type=Path, required=True)
     p_mo.add_argument("--output", type=Path, required=True)
     p_mo.add_argument("--count", type=int, default=32)
+    p_mo.add_argument("--speakers", type=str, default="F1,M1", help="Comma-separated speakers to balance (e.g. F1,M1 or F1,M1,F2,F3)")
 
     p_ov = sub.add_parser("overfit-report")
     p_ov.add_argument("--checkpoint", type=Path, required=True)

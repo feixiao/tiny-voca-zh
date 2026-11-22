@@ -15,12 +15,17 @@ def main():
     parser.add_argument("--text", type=str, required=True, help="Text to speak")
     parser.add_argument("--checkpoint", type=Path, default=None)
     parser.add_argument("--output", type=Path, default=Path("output.wav"))
-    parser.add_argument("--voice", type=str, default="F1", choices=list(AVAILABLE_VOICES))
+    parser.add_argument(
+        "--voice",
+        type=str,
+        default="F1",
+        help="Voice persona or alias: F1 (标准女声), M1 (标准男声), F2 (成熟御姐音), F3 (清脆少女音). Default: F1."
+    )
     parser.add_argument("--speed", type=float, default=1.0)
     parser.add_argument("--pitch-shift", type=float, default=0.0)
     parser.add_argument("--pitch-range", type=float, default=1.0)
+    parser.add_argument("--timbre-tilt", type=float, default=None, help="Spectral tilt override (-1.0 to 1.0)")
     args = parser.parse_args()
-
     cfg = Config()
     if args.checkpoint and args.checkpoint.exists():
         model = load_model(args.checkpoint, "cpu", check_frontend=False)
@@ -29,9 +34,9 @@ def main():
 
     wave, _ = speak_text(
         model, args.text, voice=args.voice,
-        speed=args.speed, pitch_shift=args.pitch_shift, pitch_range=args.pitch_range
+        speed=args.speed, pitch_shift=args.pitch_shift, pitch_range=args.pitch_range,
+        timbre_tilt=args.timbre_tilt
     )
-
     args.output.parent.mkdir(parents=True, exist_ok=True)
     sf.write(str(args.output), wave.numpy(), cfg.sample_rate)
     print(f"Generated {args.output} ({len(wave)/cfg.sample_rate:.2f}s, {cfg.sample_rate}Hz)")

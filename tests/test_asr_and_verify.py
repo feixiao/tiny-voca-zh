@@ -192,3 +192,40 @@ def test_extract_features_speaker_profiles():
     feats_f3 = extract_features(wave_f3, cfg, speaker="F3")
     assert feats_f3["frames"] > 0
     assert torch.isfinite(feats_f3["prosody"]).all()
+
+def test_make_overfit_subset_multi_speaker(tmp_path):
+    import argparse
+    import sys
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from scripts.verify_training import cmd_make_overfit_subset
+    train_file = tmp_path / "train.jsonl"
+    rows = []
+    for spk in ("F1", "M1", "F2", "F3"):
+        for i in range(5):
+            rows.append({
+                "id": f"zh_{spk}_{i:03d}",
+                "speaker": spk,
+                "text": f"这是{spk}的测试句子{i}。",
+                "tokens": [1, 2, 3],
+            })
+    with train_file.open("w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+    out_file = tmp_path / "overfit4.jsonl"
+    args = argparse.Namespace(
+        train=train_file,
+        output=out_file,
+        count=8,
+        speakers="F1,M1,F2,F3"
+    )
+    ret = cmd_make_overfit_subset(args)
+    assert ret == 0
+    res_rows = [json.loads(line) for line in out_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(res_rows) == 8
+    counts = {}
+    for r in res_rows:
+        counts[r["speaker"]] = counts.get(r["speaker"], 0) + 1
+    assert counts == {"F1": 2, "M1": 2, "F2": 2, "F3": 2}
