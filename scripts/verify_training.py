@@ -697,12 +697,26 @@ def cmd_make_ablation_splits(args) -> int:
     clean_train = {r["id"]: r for r in _read_jsonl(args.clean_annotations / "train.jsonl")}
     dirty_train = {r["id"]: r for r in _read_jsonl(args.dirty_annotations / "train.jsonl")}
     shared_ids = sorted(set(clean_train.keys()) & set(dirty_train.keys()))
-    f1_ids = [uid for uid in shared_ids if clean_train[uid]["speaker"] == "F1"]
-    m1_ids = [uid for uid in shared_ids if clean_train[uid]["speaker"] == "M1"]
-    per_spk = min(len(f1_ids), len(m1_ids), args.count // 2)
+
+    if getattr(args, "speakers", None):
+        target_speakers = [s.strip().upper() for s in args.speakers.split(",") if s.strip()]
+    else:
+        found_speakers = sorted(set(clean_train[uid].get("speaker", "F1") for uid in shared_ids))
+        target_speakers = found_speakers if found_speakers else ["F1", "M1"]
+
+    ids_by_spk = {spk: [uid for uid in shared_ids if clean_train[uid].get("speaker", "F1") == spk] for spk in target_speakers}
+    valid_spks = [spk for spk, ids in ids_by_spk.items() if len(ids) > 0]
+    if not valid_spks:
+        raise ValueError(f"Insufficient shared clean/dirty utterances for speakers: {target_speakers}")
+
+    per_spk = min([len(ids_by_spk[spk]) for spk in valid_spks] + [args.count // len(valid_spks)])
     if per_spk == 0:
-        raise ValueError(f"Insufficient shared clean/dirty utterances (F1={len(f1_ids)}, M1={len(m1_ids)})")
-    picked = f1_ids[:per_spk] + m1_ids[:per_spk]
+        counts_repr = ", ".join(f"{spk}={len(ids_by_spk[spk])}" for spk in target_speakers)
+        raise ValueError(f"Insufficient shared clean/dirty utterances ({counts_repr})")
+
+    picked = []
+    for spk in valid_spks:
+        picked.extend(ids_by_spk[spk][:per_spk])
 
     clean_val = {r["id"]: r for r in _read_jsonl(args.clean_annotations / "validation.jsonl")}
     dirty_val = {r["id"]: r for r in _read_jsonl(args.dirty_annotations / "validation.jsonl")}
@@ -719,8 +733,9 @@ def cmd_make_ablation_splits(args) -> int:
         src_meta = src_dir / "annotations.json"
         if src_meta.exists():
             (args.output / name / "annotations.json").write_text(src_meta.read_text(encoding="utf-8"), encoding="utf-8")
+    counts_desc = " + ".join(f"{per_spk} {spk}" for spk in valid_spks)
     print(
-        f"Prepared G3 ablation splits: {len(picked)} train ({per_spk} F1 + {per_spk} M1), "
+        f"Prepared G3 ablation splits: {len(picked)} train ({counts_desc}), "
         f"{len(shared_val_ids)} shared validation -> {args.output}"
     )
     return 0
@@ -901,6 +916,7 @@ def main() -> int:
     p_ma.add_argument("--dirty-annotations", type=Path, required=True)
     p_ma.add_argument("--output", type=Path, required=True)
     p_ma.add_argument("--count", type=int, default=1000)
+    p_ma.add_argument("--speakers", type=str, default=None, help="Comma-separated speakers to balance (default: auto-detect from shared utterances, e.g. F1,M1,F2,F3)")
 
     p_ab = sub.add_parser("ablation-report")
     p_ab.add_argument("--clean-dir", type=Path, required=True)

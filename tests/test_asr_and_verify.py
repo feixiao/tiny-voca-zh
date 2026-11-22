@@ -401,3 +401,75 @@ def test_prepare_cli_main(tmp_path, monkeypatch):
         assert torch.isfinite(data["wave"]).all()
         assert torch.isfinite(data["mel"]).all()
         assert torch.isfinite(data["prosody"]).all()
+
+def test_make_ablation_splits_multi_speaker(tmp_path):
+    import argparse
+    import sys
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from scripts.verify_training import cmd_make_ablation_splits
+
+    clean_dir = tmp_path / "clean_annotations"
+    dirty_dir = tmp_path / "dirty_annotations"
+    clean_dir.mkdir(parents=True, exist_ok=True)
+    dirty_dir.mkdir(parents=True, exist_ok=True)
+
+    speakers = ("F1", "M1", "F2", "F3")
+    clean_train_rows = []
+    dirty_train_rows = []
+    for spk in speakers:
+        for i in range(6):
+            rec = {
+                "id": f"utt_{spk}_{i:03d}",
+                "speaker": spk,
+                "text": f"测试文本{i}",
+                "path": f"{spk}/utt_{i}.pt",
+            }
+            clean_train_rows.append(rec)
+            dirty_train_rows.append(rec)
+
+    for d, rows in ((clean_dir, clean_train_rows), (dirty_dir, dirty_train_rows)):
+        with (d / "train.jsonl").open("w", encoding="utf-8") as f:
+            for r in rows:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        with (d / "validation.jsonl").open("w", encoding="utf-8") as f:
+            for r in rows[:4]:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        (d / "annotations.json").write_text(json.dumps({"version": 3}), encoding="utf-8")
+
+    out_dir = tmp_path / "g3_ablation"
+    args = argparse.Namespace(
+        clean_annotations=clean_dir,
+        dirty_annotations=dirty_dir,
+        output=out_dir,
+        count=8,
+        speakers="F1,M1,F2,F3",
+    )
+    ret = cmd_make_ablation_splits(args)
+    assert ret == 0
+
+    out_clean_train = [json.loads(line) for line in (out_dir / "clean" / "train.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(out_clean_train) == 8
+    counts = {}
+    for r in out_clean_train:
+        counts[r["speaker"]] = counts.get(r["speaker"], 0) + 1
+    assert counts == {"F1": 2, "M1": 2, "F2": 2, "F3": 2}
+
+    # Test auto-detection of speakers when speakers is None
+    out_dir_auto = tmp_path / "g3_ablation_auto"
+    args_auto = argparse.Namespace(
+        clean_annotations=clean_dir,
+        dirty_annotations=dirty_dir,
+        output=out_dir_auto,
+        count=8,
+        speakers=None,
+    )
+    ret_auto = cmd_make_ablation_splits(args_auto)
+    assert ret_auto == 0
+    out_auto_train = [json.loads(line) for line in (out_dir_auto / "clean" / "train.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(out_auto_train) == 8
+    counts_auto = {}
+    for r in out_auto_train:
+        counts_auto[r["speaker"]] = counts_auto.get(r["speaker"], 0) + 1
+    assert counts_auto == {"F1": 2, "M1": 2, "F2": 2, "F3": 2}
