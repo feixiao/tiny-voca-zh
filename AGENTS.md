@@ -142,8 +142,13 @@ make speak TEXT="你好！欢迎使用汉语超轻量级语音合成系统。" V
 # 快捷角色语音合成
 make speak-f1 TEXT="你好，我是女声主播。" OUTPUT="output_f1.wav"
 make speak-m1 TEXT="你好，我是男声主播。" OUTPUT="output_m1.wav"
+make speak-f2 TEXT="职场如战场，保持沉稳才是取胜之道。" OUTPUT="output_f2.wav"
+make speak-f3 TEXT="今天天气真好呀，我们一起去公园散步吧！" OUTPUT="output_f3.wav"
 
-# 运行 10 句金标测试集评测（使用无 prompt Paraformer-zh 计算字错误率 CER 与实时率 RTF）
+# 音色试听与参考音频固化（御姐音与少女音候选试听）
+make design-voices
+
+# 运行 12 句金标测试集评测（涵盖 F1, M1, F2, F3，使用无 prompt Paraformer-zh 计算字错误率 CER 与实时率 RTF）
 make eval-golden
 ```
 
@@ -250,7 +255,7 @@ ONNX 输入输出契约：
 - **输入张量**：
   - `tokens`: `int64[1, N]`（含 `<bos>` / `<eos>` 音素索引）
   - `stress`: `int64[1, N]`（音调等级，取值 0–5）
-  - `voice`: `int64[1]`（发音人索引，`0: F1`, `1: M1`）
+  - `voice`: `int64[1]`（发音人索引，`0: F1`, `1: M1`, `2: F2`, `3: F3`）
   - `speed`: `float32[1]`（语速倍率，默认 `1.0`）
   - `pitch_shift`: `float32[1]`（对数 F0 偏移，默认 `0.0`）
   - `pitch_range`: `float32[1]`（音高动态范围缩放，默认 `1.0`）
