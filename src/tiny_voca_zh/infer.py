@@ -44,15 +44,15 @@ VOICE_PROFILES = {
         "speed": 0.96,
         "pitch_shift": -0.28,
         "pitch_range": 0.88,
-        "timbre_tilt": 0.25,
+        "timbre_tilt": 0.30,
         "name": "成熟御姐 (Vivian/Elena)",
     },
     "F3": {
         "speaker_slot": "F1",
         "speed": 1.08,
-        "pitch_shift": 0.16,
+        "pitch_shift": 0.12,
         "pitch_range": 1.20,
-        "timbre_tilt": -0.25,
+        "timbre_tilt": -0.40,
         "name": "清脆少女 (Mia/Anna)",
     },
 }

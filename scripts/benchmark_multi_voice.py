@@ -221,9 +221,9 @@ def main():
     # Timbre overlap penalty: penalize if female voices are not distinctly separated
     timbre_overlap_penalty = 0.0
     if "F2" in TARGET_VOICES and any(r["success"] for r in results_by_voice["F2"]):
-        timbre_overlap_penalty += max(0.0, 0.05 - dist_f2_f1)
+        timbre_overlap_penalty += max(0.0, 0.04 - dist_f2_f1)
     if "F3" in TARGET_VOICES and any(r["success"] for r in results_by_voice["F3"]):
-        timbre_overlap_penalty += max(0.0, 0.05 - dist_f3_f1)
+        timbre_overlap_penalty += max(0.0, 0.025 - dist_f3_f1)
     if (
         any(r["success"] for r in results_by_voice["F2"])
         and any(r["success"] for r in results_by_voice["F3"])
