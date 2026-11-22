@@ -520,6 +520,64 @@ def test_legacy_warm_start_seeds_changed_embeddings_and_vocoder():
     set_vocoder_trainable(target, True)
     assert all(parameter.requires_grad for parameter in target.vocoder.parameters())
 
+
+def test_legacy_warm_start_validation_and_disk_loading(tmp_path):
+    import pytest
+    from tiny_voca_zh.warm_start import (
+        LEGACY_IPA_SOURCES, apply_legacy_warm_start, load_legacy_warm_start, WarmStartReport
+    )
+
+    symbols = ["<pad>", "<bos>", "<eos>", "<sp>", "<unk>", ",", ".", "?", "!", ";", ":", '"', "'", "(", ")", "—", "…"]
+    symbols.extend(sorted({ipa for source in LEGACY_IPA_SOURCES.values() for ipa in source}))
+    legacy = TinyVocaZh(Config(vocab_size=len(symbols), num_stress=3, speakers=("F2", "M2")))
+    target = TinyVocaZh(Config(speakers=("F1", "M1", "F2", "F3")))
+
+    valid_ckpt = {
+        "config": {"speakers": ("F2", "M2")},
+        "frontend": {"symbols": symbols},
+        "model": legacy.state_dict(),
+    }
+
+    # 1. Disk loading via load_legacy_warm_start
+    ckpt_file = tmp_path / "legacy_ckpt.pt"
+    torch.save(valid_ckpt, ckpt_file)
+    report = load_legacy_warm_start(target, ckpt_file)
+    assert isinstance(report, WarmStartReport)
+    assert report.source == str(ckpt_file)
+    assert report.token_rows == len(target.tokens.weight)
+
+    # 2. Checkpoint model state not a mapping
+    with pytest.raises(ValueError, match="checkpoint model state must be a mapping"):
+        apply_legacy_warm_start(target, {"model": [1, 2, 3]})
+
+    # 3. Missing frontend.symbols
+    with pytest.raises(ValueError, match="must include frontend.symbols"):
+        apply_legacy_warm_start(target, {"model": legacy.state_dict()})
+
+    # 4. Missing tokens.weight
+    bad_state = {k: v for k, v in legacy.state_dict().items() if k != "tokens.weight"}
+    with pytest.raises(ValueError, match="has no tokens.weight"):
+        apply_legacy_warm_start(target, {"model": bad_state, "frontend": {"symbols": symbols}})
+
+    # 5. Missing config.speakers
+    with pytest.raises(ValueError, match="must include config.speakers"):
+        apply_legacy_warm_start(target, {"model": legacy.state_dict(), "frontend": {"symbols": symbols}})
+
+    # 6. Missing an embedding table (stress.weight)
+    bad_embed = {k: v for k, v in legacy.state_dict().items() if k != "stress.weight"}
+    with pytest.raises(ValueError, match="missing an embedding table"):
+        apply_legacy_warm_start(target, {"model": bad_embed, "frontend": {"symbols": symbols}, "config": {"speakers": ("F2", "M2")}})
+
+    # 7. Insufficient stress rows (< 3)
+    bad_stress = dict(legacy.state_dict())
+    bad_stress["stress.weight"] = torch.randn(2, 192)
+    with pytest.raises(ValueError, match="does not have three stress rows"):
+        apply_legacy_warm_start(target, {"model": bad_stress, "frontend": {"symbols": symbols}, "config": {"speakers": ("F2", "M2")}})
+
+    # 8. Missing required legacy speaker
+    with pytest.raises(ValueError, match="has no F2 speaker"):
+        apply_legacy_warm_start(target, {"model": legacy.state_dict(), "frontend": {"symbols": symbols}, "config": {"speakers": ("M2",)}})
+
 def test_vocoder_uses_target_pitch_during_training():
     class PitchRecorder(torch.nn.Module):
         def __init__(self, hop):
