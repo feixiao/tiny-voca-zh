@@ -9,13 +9,50 @@
   ],
   "available_voices": [
     "F1",
-    "M1"
+    "M1",
+    "F2",
+    "F3"
   ],
+  "voice_profiles": {
+    "F1": {
+      "speaker_slot": "F1",
+      "speed": 1.0,
+      "pitch_shift": -0.0265,
+      "pitch_range": 1.0,
+      "timbre_tilt": 0.0,
+      "name": "标准女声 (Serena)"
+    },
+    "M1": {
+      "speaker_slot": "M1",
+      "speed": 1.0,
+      "pitch_shift": 0.074,
+      "pitch_range": 0.95,
+      "timbre_tilt": 0.0,
+      "name": "标准男声 (Uncle Fu)"
+    },
+    "F2": {
+      "speaker_slot": "F1",
+      "speed": 0.985,
+      "pitch_shift": -0.3036,
+      "pitch_range": 0.95,
+      "timbre_tilt": 0.35,
+      "name": "成熟御姐 (Vivian/Elena)"
+    },
+    "F3": {
+      "speaker_slot": "F1",
+      "speed": 1.03,
+      "pitch_shift": 0.1165,
+      "pitch_range": 1.2,
+      "timbre_tilt": -0.52,
+      "name": "清脆少女 (Mia/Anna)"
+    }
+  },
   "voice_samples": {
     "F1": 215,
     "M1": 199,
-    "F2": 0,
-    "M2": 0
+    "F2": 200,
+    "M2": 0,
+    "F3": 200
   },
   "symbols": [
     "<pad>",

@@ -84,6 +84,8 @@
       <div class="voices" role="radiogroup" aria-label="Voice">
         <label><input type="radio" name="voice" value="F1" checked><span>女声 (F1)</span></label>
         <label><input type="radio" name="voice" value="M1"><span>男声 (M1)</span></label>
+        <label><input type="radio" name="voice" value="F2"><span>御姐 (F2)</span></label>
+        <label><input type="radio" name="voice" value="F3"><span>少女 (F3)</span></label>
       </div>
       <label class="speed">语速 <input id="speed" type="range" min="0.7" max="1.4" step="0.05" value="1.0"><output id="speed-value">1.00</output></label>
       <button id="speak" disabled>正在初始化</button>
@@ -208,16 +210,13 @@
     statusEl.textContent = "正在逐句合成音频…";
 
     const voice = getSelectedVoice();
-    const defaultPitchShift = (voice === "M1") ? -0.1 : 0.0;
 
     worker.postMessage({
       type: "speak",
       id: currentRequestId,
       text: text,
       voice: voice,
-      speed: parseFloat(speedInput.value),
-      pitchShift: defaultPitchShift,
-      pitchRange: 1.0
+      speed: parseFloat(speedInput.value)
     });
   });
 
