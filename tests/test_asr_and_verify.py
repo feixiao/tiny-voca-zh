@@ -24,6 +24,7 @@ def test_base_text_id_and_speaker_grouped_splits():
     assert base_text_id("zh_abc123_M1") == "zh_abc123"
     assert base_text_id("zh_abc123_F2") == "zh_abc123"
     assert base_text_id("zh_abc123_F3") == "zh_abc123"
+    assert base_text_id("zh_abc123_M2") == "zh_abc123"
     assert base_text_id("zh_abc123") == "zh_abc123"
     rows = [
         {"id": "zh_001_F1"},
@@ -391,6 +392,30 @@ def test_annotate_cli_main(tmp_path, monkeypatch):
         assert len(r["tokens"]) > 0
         assert len(r["durations"]) == len(r["tokens"])
         assert sum(r["durations"]) == r["frames"]
+    # 2. Strict QC rejection routing to rejected.jsonl
+    out_strict = tmp_path / "annotations_strict"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "annotate",
+            "--features", str(features_dir),
+            "--transcripts", str(transcripts_file),
+            "--output", str(out_strict),
+            "--split", "train",
+            "--strict-qc",
+        ],
+    )
+    annotate_main()
+    meta_strict = json.loads((out_strict / "annotations.json").read_text(encoding="utf-8"))
+    assert meta_strict["accepted"] == 0
+    assert meta_strict["rejected"] == 4
+    rej_file = out_strict / "train.rejected.jsonl"
+    assert rej_file.exists()
+    rej_records = [json.loads(line) for line in rej_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(rej_records) == 4
+    for r in rej_records:
+        assert r["qc"]["passed"] is False
 
 def test_prepare_cli_main(tmp_path, monkeypatch):
     import soundfile as sf
