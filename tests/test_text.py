@@ -1,5 +1,8 @@
 import pytest
-from tiny_voca_zh.text import phonemize, SYMBOLS, SYMBOL_TO_ID, NothingToPronounce, BOS, EOS
+from tiny_voca_zh.text import (
+    phonemize, SYMBOLS, SYMBOL_TO_ID, NothingToPronounce, BOS, EOS,
+    frontend_identity, frontend_fingerprint, FRONTEND_VERSION
+)
 from tiny_voca_zh.tn import normalize_text, normalize_numbers
 from tiny_voca_zh.g2p import g2p, split_pinyin, apply_tone_sandhi
 
@@ -18,6 +21,18 @@ def test_symbols_inventory():
     assert "ir" in SYMBOL_TO_ID
     assert "iz" in SYMBOL_TO_ID
 
+
+def test_frontend_fingerprint_and_identity():
+    ident = frontend_identity()
+    assert ident["language"] == "zh"
+    assert ident["frontend_version"] == FRONTEND_VERSION
+    assert ident["vocab_size"] == 80
+    assert ident["num_tones"] == 6
+    assert len(ident["symbols"]) == 80
+
+    fp = frontend_fingerprint()
+    assert isinstance(fp, str) and len(fp) == 64
+    assert fp == frontend_fingerprint()  # Deterministic
 
 def test_text_normalization():
     # Number conversion
