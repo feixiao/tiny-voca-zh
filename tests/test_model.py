@@ -229,11 +229,15 @@ def test_model_speed_and_pitch():
     assert torch.isfinite(wave_low).all()
 
     # Test timbre_tilt: mature female (御姐音, +0.35) and young girl (少女音, -0.52)
-    wave_yujie, _, _ = model.synthesize(tokens, stress, lengths, speakers, pitch_shift=-0.3036, timbre_tilt=0.35)
-    wave_shaonv, _, _ = model.synthesize(tokens, stress, lengths, speakers, pitch_shift=0.1165, timbre_tilt=-0.52)
+    wave_yujie, _, details_y = model.synthesize(tokens, stress, lengths, speakers, pitch_shift=-0.3036, timbre_tilt=0.35)
+    wave_shaonv, _, details_s = model.synthesize(tokens, stress, lengths, speakers, pitch_shift=0.1165, timbre_tilt=-0.52)
     assert torch.isfinite(wave_yujie).all()
     assert torch.isfinite(wave_shaonv).all()
 
+    # Pitch invariant: young girl (少女音) has significantly higher F0 than mature female (御姐音)
+    f0_y = float(torch.median(model.frequency(details_y["pitch"])))
+    f0_s = float(torch.median(model.frequency(details_s["pitch"])))
+    assert f0_s > f0_y * 1.35, f"Expected F3 ({f0_s:.1f}Hz) > 1.35 * F2 ({f0_y:.1f}Hz)"
     # Frequency energy verification: 御姐音 has higher low-frequency energy ratio than 少女音
     fft_y = torch.fft.rfft(wave_yujie)
     fft_s = torch.fft.rfft(wave_shaonv)
