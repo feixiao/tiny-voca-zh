@@ -47,6 +47,19 @@ def test_speak_single_and_text():
     assert len(wave) > 0
     assert torch.isfinite(wave).all()
 
+    # F2 and F3 persona synthesis
+    wave_f2, _, details_f2 = speak(model, "你好，世界！", voice="F2")
+    assert torch.isfinite(wave_f2).all()
+    assert wave_f2.abs().max().item() <= 0.99001
+
+    wave_f3, _, details_f3 = speak(model, "你好，世界！", voice="F3")
+    assert torch.isfinite(wave_f3).all()
+    assert wave_f3.abs().max().item() <= 0.99001
+
+    # Overridden timbre_tilt
+    wave_custom, _, _ = speak(model, "你好，世界！", voice="F1", timbre_tilt=0.2)
+    assert torch.isfinite(wave_custom).all()
+
     # Multi-sentence text
     long_text = "第一句测试。第二句测试！第三句测试？"
     full_wave, utts = speak_text(model, long_text, voice="M1")
@@ -54,7 +67,6 @@ def test_speak_single_and_text():
     assert full_wave.ndim == 1
     assert len(full_wave) > len(wave)
     assert full_wave.abs().max().item() <= 0.99001
-
 
 def test_resolve_speaker_and_restrictions():
     cfg = Config()
