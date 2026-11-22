@@ -232,7 +232,7 @@ async function load() {
     status("正在加载已训练的语音合成模型…", 0.6);
     ort.env.wasm.wasmPaths = ORT;
     ort.env.wasm.numThreads = 2;
-    const modelVer = (config && config.step) ? config.step : "40000";
+    const modelVer = (config && config.step) ? (config.step + "_schroeder") : "40002";
     const modelResponse = await fetch("assets/model.onnx?v=" + modelVer);
     const modelBuffer = await modelResponse.arrayBuffer();
 
