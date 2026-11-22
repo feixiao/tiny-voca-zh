@@ -238,4 +238,45 @@ class CharacterSwitchTest {
         val peak = pcm.fold(0f) { m, x -> maxOf(m, kotlin.math.abs(x)) }
         assertEquals(0.42f, peak, 1e-4f)
     }
+    @Test
+    fun voiceSpeedScalingAndUiPhaseLifecycle() {
+        val ui = UiState()
+        assertEquals(1.0f, ui.speed, 1e-4f)
+        assertEquals(UiPhase.Loading, ui.phase)
+
+        // 1. UiPhase exhaustiveness
+        val phases = UiPhase.values().map { it.name }.toSet()
+        assertEquals(setOf("Loading", "Ready", "Synthesizing", "Done", "Error"), phases)
+
+        // 2. Effective speed calculation across all 4 personas at range extremes
+        val voices = listOf("F1", "M1", "F2", "F3")
+        val testSpeeds = floatArrayOf(0.5f, 0.75f, 1.0f, 1.5f, 2.0f)
+
+        for (v in voices) {
+            val cfg = TtsEngine.resolveVoice(v)
+            for (s in testSpeeds) {
+                ui.speed = s
+                val effectiveSpeed = ui.speed * cfg.speedScale
+                assertTrue("Effective speed must be positive: $effectiveSpeed", effectiveSpeed > 0f)
+                assertTrue("Effective speed within reasonable bounds", effectiveSpeed in 0.49f..2.1f)
+            }
+        }
+
+        // 3. Status text and phase lifecycle transitions
+        ui.phase = UiPhase.Ready
+        ui.statusText = "准备就绪"
+        assertEquals(UiPhase.Ready, ui.phase)
+
+        ui.phase = UiPhase.Synthesizing
+        ui.statusText = "正在合成…"
+        assertEquals(UiPhase.Synthesizing, ui.phase)
+
+        ui.phase = UiPhase.Done
+        ui.statusText = "合成完成"
+        assertEquals(UiPhase.Done, ui.phase)
+
+        ui.phase = UiPhase.Error
+        ui.statusText = "模型加载失败"
+        assertEquals(UiPhase.Error, ui.phase)
+    }
 }

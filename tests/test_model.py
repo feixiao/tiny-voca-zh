@@ -1115,3 +1115,48 @@ def test_model_dsp_and_transformer_primitives():
     assert mask[0].tolist() == [True, True, True, False, False, False]
     assert mask[1].tolist() == [True, True, True, True, True, False]
     assert mask[2].tolist() == [True, True, False, False, False, False]
+def test_source_filter_voicing_gate_and_crest_factor_reduction():
+    from tiny_voca_zh.model import pulse_train, smooth_voiced_gate, SourceFilter
+
+    # 1. smooth_voiced_gate interpolation and bounds
+    v = torch.tensor([[0.0, 0.5, 1.0]])
+    gate = smooth_voiced_gate(v, hop=4)
+    assert gate.shape == (1, 12)
+    assert (gate >= 0.0).all() and (gate <= 1.0).all()
+    assert gate[0, 0].item() == 0.0
+    assert gate[0, -1].item() == 1.0
+    assert (gate[0, 1:] >= gate[0, :-1]).all(), "Monotonically increasing voicing gate"
+
+    # 2. pulse_train Schroeder phase dispersion lowers crest factor by > 2x
+    f0 = torch.tensor([[200.0, 250.0, 300.0]])
+    p_schroeder = pulse_train(f0, sample_rate=24000, hop=256, schroeder=True)
+    p_dirichlet = pulse_train(f0, sample_rate=24000, hop=256, schroeder=False)
+    assert p_schroeder.shape == (1, 3 * 256)
+    assert p_dirichlet.shape == (1, 3 * 256)
+    assert torch.isfinite(p_schroeder).all()
+    assert torch.isfinite(p_dirichlet).all()
+
+    cf_schroeder = p_schroeder.abs().max() / torch.sqrt(torch.mean(p_schroeder ** 2))
+    cf_dirichlet = p_dirichlet.abs().max() / torch.sqrt(torch.mean(p_dirichlet ** 2))
+    assert cf_schroeder < cf_dirichlet * 0.5, f"Schroeder ({cf_schroeder:.2f}) must be < 0.5 * Dirichlet ({cf_dirichlet:.2f})"
+
+    # 3. SourceFilter synthesis with voicing gate and padding zeroing
+    cfg = Config()
+    sf = SourceFilter(cfg).eval()
+    hidden = torch.randn(1, 4, cfg.channels)
+    f0_4 = torch.tensor([[220.0, 230.0, 240.0, 250.0]])
+    lengths_4 = torch.tensor([4])
+    voiced_4 = torch.tensor([[1.0, 1.0, 0.0, 0.0]])
+
+    w_base = sf(hidden, f0_4, lengths_4, voiced=voiced_4, timbre_tilt=0.0)
+    w_tilt = sf(hidden, f0_4, lengths_4, voiced=voiced_4, timbre_tilt=0.4)
+    assert w_base.shape == (1, 4 * cfg.hop)
+    assert w_tilt.shape == (1, 4 * cfg.hop)
+    assert torch.isfinite(w_base).all()
+    assert torch.isfinite(w_tilt).all()
+    assert not torch.allclose(w_base, w_tilt)
+
+    # Padding zeroing verification when length < frames
+    lengths_half = torch.tensor([2])
+    w_half = sf(hidden, f0_4, lengths_half)
+    assert (w_half[:, 2 * cfg.hop:] == 0.0).all(), "Samples beyond lengths * hop must be identically 0"
