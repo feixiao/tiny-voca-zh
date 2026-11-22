@@ -276,3 +276,164 @@ def test_android_engine_profile_and_alias_synchronization():
         if "pitch_range" in prof and prof["pitch_range"] != 1.0:
             pr_str = f"{prof['pitch_range']:.2f}f"
             assert pr_str in content, f"Pitch range {pr_str} for {spk} must be in TtsEngine.kt"
+
+
+def test_web_worker_full_pipeline_in_node():
+    import json
+    import shutil
+    import subprocess
+    import pytest
+
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("Node.js runtime not installed")
+
+    repo_root = Path(__file__).resolve().parent.parent
+    worker_js_path = repo_root / "web" / "public" / "worker.js"
+    config_json_path = repo_root / "web" / "public" / "assets" / "config.json"
+    pinyin_dict_path = repo_root / "web" / "public" / "assets" / "pinyin_dict.json"
+
+    assert worker_js_path.exists()
+    assert config_json_path.exists()
+    assert pinyin_dict_path.exists()
+
+    worker_js = worker_js_path.read_text(encoding="utf-8")
+    config_json = config_json_path.read_text(encoding="utf-8")
+    pinyin_dict = pinyin_dict_path.read_text(encoding="utf-8")
+
+    harness_js = f"""
+const messages = [];
+global.importScripts = () => {{}};
+global.postMessage = (msg) => messages.push(msg);
+global.performance = {{ now: () => 1000 }};
+global.ort = {{
+  Tensor: class {{
+    constructor(type, data, shape) {{
+      this.type = type;
+      this.data = data;
+      this.shape = shape;
+    }}
+  }}
+}};
+
+{worker_js.replace('importScripts(ORT + "ort.wasm.min.js");', '// mock importScripts')}
+
+config = {config_json};
+pinyinDict = {pinyin_dict};
+config.symbols.forEach((s, idx) => {{ symbolToId[s] = idx; }});
+
+const recordedFeeds = [];
+session = {{
+  run: async (feeds) => {{
+    recordedFeeds.push({{
+      voice: Number(feeds.voice.data[0]),
+      speed: Number(feeds.speed.data[0]),
+      pitchShift: Number(feeds.pitch_shift.data[0]),
+      pitchRange: Number(feeds.pitch_range.data[0]),
+      numTokens: feeds.tokens.shape[1]
+    }});
+    // Generate 1200 samples of synthetic audio with amplitude 1.5 to test limitPeak
+    const out = new Float32Array(1200);
+    out[100] = 1.5;
+    out[200] = -1.98;
+    return {{ audio: {{ data: out }} }};
+  }}
+}};
+
+(async () => {{
+  // 1. Chinese Text Normalization & Punctuation
+  const normText = normalizeNumbers("原价¥999，打折128.5元，2026年11月占比38%");
+  const normPunct = normalizePunct("你好，世界！这是“测试”：【语音】……");
+  const sents = splitSentences("第一句。第二句！第三句？没有标点");
+
+  // 2. Synthesize with F2 (御姐)
+  await onmessage({{
+    data: {{
+      type: "speak",
+      id: "req_f2",
+      text: "职场如战场，决策需要理智与远见。",
+      voice: "御姐音"
+    }}
+  }});
+
+  // 3. Synthesize with F3 (少女)
+  await onmessage({{
+    data: {{
+      type: "speak",
+      id: "req_f3",
+      text: "今天天气真好呀，我们一起去公园野餐吧！",
+      voice: "少女"
+    }}
+  }});
+
+  // 4. Synthesize with M2 fallback to M1
+  await onmessage({{
+    data: {{
+      type: "speak",
+      id: "req_m2",
+      text: "备用男声测试。",
+      voice: "M2"
+    }}
+  }});
+
+  // 5. Peak limiter check
+  const rawLoud = new Float32Array([0.5, -2.0, 0.2]);
+  const clamped = limitPeak(rawLoud, 0.99);
+  const maxPeak = Math.max(...clamped.map(Math.abs));
+
+  console.log(JSON.stringify({{
+    normText,
+    normPunct,
+    sents,
+    maxPeak,
+    messages: messages.map(m => ({{
+      type: m.type,
+      id: m.id,
+      sampleRate: m.sampleRate,
+      numSamples: m.samples ? m.samples.length : 0,
+      maxAmp: m.samples ? Math.max(...Array.from(m.samples).map(Math.abs)) : 0
+    }})),
+    recordedFeeds
+  }}));
+}})();
+"""
+
+    proc = subprocess.run([node_bin, "-e", harness_js], capture_output=True, text=True, check=True)
+    result = json.loads(proc.stdout)
+
+    # Assertions on text normalization
+    assert "九百九十九元" in result["normText"]
+    assert "一百二十八点五元" in result["normText"]
+    assert "二零二六年" in result["normText"]
+    assert "百分之三十八" in result["normText"]
+    assert result["normPunct"] == '你好,世界!这是"测试":(语音)…'
+    assert len(result["sents"]) == 4
+
+    # Peak limiter assertion
+    assert abs(result["maxPeak"] - 0.99) < 1e-5
+
+    # Feeds assertions for F2, F3, and M2
+    feeds = result["recordedFeeds"]
+    assert len(feeds) == 3
+    # F2: voice 0, speed 0.985, pitch_shift -0.3036, pitch_range 0.95
+    assert feeds[0]["voice"] == 0
+    assert abs(feeds[0]["speed"] - 0.985) < 1e-3
+    assert abs(feeds[0]["pitchShift"] - (-0.3036)) < 1e-3
+    assert abs(feeds[0]["pitchRange"] - 0.95) < 1e-3
+
+    # F3: voice 0, speed 1.03, pitch_shift 0.1165, pitch_range 1.20
+    assert feeds[1]["voice"] == 0
+    assert abs(feeds[1]["speed"] - 1.03) < 1e-3
+    assert abs(feeds[1]["pitchShift"] - 0.1165) < 1e-3
+    assert abs(feeds[1]["pitchRange"] - 1.20) < 1e-3
+
+    # M2: voice 1 (fallback to M1)
+    assert feeds[2]["voice"] == 1
+
+    # Worker messages protocol assertions
+    msg_types = [m["type"] for m in result["messages"]]
+    assert "sentence" in msg_types
+    assert "done" in msg_types
+    for m in result["messages"]:
+        if "maxAmp" in m and m["maxAmp"] > 0:
+            assert m["maxAmp"] <= 0.9901
