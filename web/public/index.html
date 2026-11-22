@@ -131,7 +131,7 @@
   const speedInput = document.getElementById("speed");
   const speedOutput = document.getElementById("speed-value");
 
-  let worker = new Worker("worker.js");
+  let worker = new Worker("worker.js?v=40001");
   let audioCtx = null;
   let player = null;
   let currentRequestId = 0;

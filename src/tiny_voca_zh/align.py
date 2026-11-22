@@ -377,7 +377,9 @@ def align_audio_durations(
     # 2. Frame energy & initial lead/trail silence detection
     frame_energy = _compute_frame_energy(audio, hop, total_frames, prosody)
     p30_energy = float(np.percentile(frame_energy, 30))
-    valley_thr = p30_energy
+    p95_energy = float(np.percentile(frame_energy, 95))
+    # Use energy-range adaptive silence floor (<= p30) so dense utterances don't clip soft trailing speech
+    valley_thr = min(p30_energy, p95_energy - 2.4)
 
     active_idx = np.where(frame_energy > valley_thr)[0]
     lead_silence = int(active_idx[0]) if len(active_idx) else 4
@@ -490,8 +492,8 @@ def align_audio_durations(
 
             if valley is not None:
                 v_start, v_end = valley
-                # Cap pause only against safety bounds so long real pauses aren't truncated onto next char
-                max_pause = max(n_punct, min(36, total_frames // 4))
+                # Match true acoustic pause valleys during training (inference clamps max_punct_frames separately)
+                max_pause = max(n_punct, min(120, total_frames // 3))
                 if v_end - v_start > max_pause:
                     v_end = v_start + max_pause
                 char_end = max(start_f + min_c_frames, min(v_start, max_c_end))

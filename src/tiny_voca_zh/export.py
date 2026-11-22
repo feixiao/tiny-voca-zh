@@ -164,7 +164,7 @@ class Exportable(nn.Module):
         # Durations
         output = m.duration(hidden, token_mask)
         frames = torch.round((torch.exp(output[..., 0].clamp(0, math.log1p(400))) - 1) / speed).long().clamp_min(1)
-        frames = torch.where(m.punct_tokens[tokens], frames.clamp_max(20), frames)
+        frames = torch.where(m.punct_tokens[tokens], frames.clamp_max(80), frames)
         present = m.phone_tokens[tokens] | (output[..., 1] > 0)
         durations = torch.where(present, frames, torch.zeros_like(frames))
 

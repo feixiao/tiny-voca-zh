@@ -193,11 +193,12 @@ def main():
     parser.add_argument("--warmup", type=int, default=1000, help="Warmup steps")
     parser.add_argument("--half-life", type=int, default=50000, help="Learning rate half-life steps")
     parser.add_argument("--gan-start", type=int, default=8000, help="Step to start GAN training")
-    parser.add_argument("--gan-ratio", type=float, default=0.7, help="GAN loss weighting ratio")
-    parser.add_argument("--teacher-hold", type=int, default=10000, help="Steps holding teacher forcing at 1.0")
-    parser.add_argument("--teacher-ramp", type=int, default=50000, help="Steps ramping down teacher forcing")
-    parser.add_argument("--teacher-final", type=float, default=0.0, help="Final teacher forcing probability")
-    parser.add_argument("--frame-budget", type=int, default=1200, help="Target max frames per batch")
+    parser.add_argument("--gan-ratio", type=float, default=0.5, help="Target GAN-to-reconstruction gradient ratio")
+    parser.add_argument("--gan-warmup", type=int, default=2000, help="Steps to ramp GAN ratio from 0 to gan-ratio")
+    parser.add_argument("--teacher-hold", type=int, default=8000, help="Steps holding teacher forcing at 1.0")
+    parser.add_argument("--teacher-ramp", type=int, default=24000, help="Steps ramping down teacher forcing")
+    parser.add_argument("--teacher-final", type=float, default=0.1, help="Final teacher forcing probability")
+    parser.add_argument("--frame-budget", type=int, default=4800, help="Target max frames per batch")
     parser.add_argument("--max-batch", type=int, default=32, help="Max utterances per batch")
     parser.add_argument("--log-every", type=int, default=50, help="Log metrics interval")
     parser.add_argument("--save-every", type=int, default=5000, help="Checkpoint interval")
@@ -326,18 +327,34 @@ def main():
             torch.nn.utils.clip_grad_norm_(critics.parameters(), 10.0)
             critic_optimizer.step()
 
-            # Generator GAN step
-            fake_critics_gen = critics(fake_crops)
-            adv_loss, match_loss = generator_gan_loss(real_critics, fake_critics_gen)
-            gen_loss = loss + args.gan_ratio * (1.0 * adv_loss + 2.0 * match_loss)
-            optimizer.zero_grad()
-            gen_loss.backward()
-            torch.nn.utils.clip_grad_norm_(system.parameters(), 1.0)
-            optimizer.step()
+            # Generator GAN step: evaluate real & fake under the SAME updated critic weights
+            for p in critics.parameters():
+                p.requires_grad_(False)
+            try:
+                with torch.no_grad():
+                    real_critics_gen = critics(real_crops)
+                fake_critics_gen = critics(fake_crops)
+                adv_loss, match_loss = generator_gan_loss(real_critics_gen, fake_critics_gen)
+                # Feature matching is averaged over ~35 layers (~0.05); scale 20x so FM anchors harmonics (~2:1 vs adv)
+                gan_term = adv_loss + 20.0 * match_loss
+                gan_ramp = min(1.0, (step - args.gan_start + 1) / max(args.gan_warmup, 1))
+                target_ratio = args.gan_ratio * gan_ramp
+                grad_rec = torch.autograd.grad(aux["reconstruction"], aux["wave"], retain_graph=True)[0]
+                grad_gan = torch.autograd.grad(gan_term, aux["wave"], retain_graph=True)[0]
+                gan_scale = (target_ratio * grad_rec.norm() / grad_gan.norm().clamp_min(1e-6)).clamp(0.0, 10.0).detach()
+                gen_loss = loss + gan_scale * gan_term
+                optimizer.zero_grad()
+                gen_loss.backward()
+                torch.nn.utils.clip_grad_norm_(system.parameters(), 1.0)
+                optimizer.step()
+            finally:
+                for p in critics.parameters():
+                    p.requires_grad_(True)
 
             terms["d_loss"] = d_loss.detach()
             terms["adv_loss"] = adv_loss.detach()
             terms["match_loss"] = match_loss.detach()
+            terms["gan_scale"] = gan_scale.detach()
         else:
             optimizer.zero_grad()
             loss.backward()

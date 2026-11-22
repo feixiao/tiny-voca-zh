@@ -329,7 +329,7 @@ class TinyVocaZh(nn.Module):
         c = self.config
         return (c.pitch_reference_hz * torch.exp(log_f0.float())).clamp(c.f0_min, c.f0_max)
 
-    def predict_durations(self, hidden, mask, tokens, speed=1.0, max_punct_frames=20):
+    def predict_durations(self, hidden, mask, tokens, speed=1.0, max_punct_frames=80):
         output = self.duration(hidden, mask).float()
         frames = torch.round(torch.expm1(output[..., 0].clamp(0, math.log1p(400))) / speed).long().clamp_min(1)
         if max_punct_frames is not None and max_punct_frames > 0:
@@ -374,7 +374,7 @@ class TinyVocaZh(nn.Module):
         pitch_range=1.0,
         pitch_jitter=0.0,
         voiced_vowels=True,
-        max_punct_frames=20
+        max_punct_frames=80
     ):
         """Free-running Mandarin TTS synthesis."""
         if not math.isfinite(speed) or not 0.25 <= speed <= 4 or not math.isfinite(pitch_shift) or not 0 <= pitch_range <= 3:

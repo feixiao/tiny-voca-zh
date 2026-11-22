@@ -182,3 +182,46 @@ def test_align_audio_durations_snaps_punct_to_silence_valleys():
     assert durations[comma_idx] >= 25
     assert comma_start >= 68 and comma_end <= 107
     assert period_start >= 178
+
+def test_align_audio_durations_preserves_long_comma_pause():
+    cfg = Config()
+    text = "你好，世界。"
+    p = phonemize(text)
+    tokens = list(p.tokens)
+    # Construct 260 frames: speech [10:70], 60-frame comma valley [70:130], speech [130:230], trail [230:260]
+    total_frames = 260
+    audio = np.zeros(total_frames * cfg.hop, dtype=np.float32)
+    t = np.arange(total_frames * cfg.hop) / cfg.sample_rate
+    tone = 0.4 * np.sin(2 * np.pi * 200.0 * t)
+    audio[10 * cfg.hop : 70 * cfg.hop] = tone[10 * cfg.hop : 70 * cfg.hop]
+    audio[130 * cfg.hop : 230 * cfg.hop] = tone[130 * cfg.hop : 230 * cfg.hop]
+
+    class _MockTok:
+        def __init__(self, text, s, e):
+            self.text, self.start_sec, self.end_sec = text, s, e
+
+    class _MockRes:
+        def __init__(self, toks):
+            self.tokens = toks
+
+    from tiny_voca_zh.asr import ASRBackend
+    import tiny_voca_zh.asr as asr_mod
+
+    mock_asr = ASRBackend("paraformer", None, "mock")
+    sec = lambda f: f * cfg.hop / cfg.sample_rate
+    mock_tokens = [
+        _MockTok("你", sec(10), sec(40)),
+        _MockTok("好", sec(40), sec(70)),
+        _MockTok("世", sec(130), sec(180)),
+        _MockTok("界", sec(180), sec(230)),
+    ]
+    orig_fn = asr_mod.transcribe_asr
+    asr_mod.transcribe_asr = lambda *a, **kw: _MockRes(mock_tokens)
+    try:
+        durations = align_audio_durations(audio, cfg.sample_rate, cfg.hop, tokens, text, asr_model=mock_asr)
+    finally:
+        asr_mod.transcribe_asr = orig_fn
+
+    comma_idx = tokens.index(",")
+    # Must NOT truncate 60-frame real pause down to 36 frames
+    assert durations[comma_idx] >= 55, f"Long pause truncated to {durations[comma_idx]} frames"

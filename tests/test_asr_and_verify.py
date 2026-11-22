@@ -159,3 +159,17 @@ def test_male_f0_extraction_range():
     median_f0_110 = float(np.median(f0_110[voiced_110]))
     semitone_diff_110 = 12 * abs(np.log2(median_f0_110 / 110.0))
     assert semitone_diff_110 < 1.0, f"Expected ~110 Hz, got {median_f0_110:.1f} Hz (diff {semitone_diff_110:.2f} st)"
+
+def test_extract_features_waveform_rms_energy_scale():
+    cfg = Config()
+    sr = cfg.sample_rate
+    t = np.linspace(0, 1.0, sr, endpoint=False, dtype=np.float32)
+    # Typical speech RMS ~ 0.14 (sine amplitude 0.2 -> RMS 0.1414 -> log(0.1414) = -1.956)
+    wave = 0.2 * np.sin(2 * np.pi * 220.0 * t)
+    feats = extract_features(wave, cfg, speaker="F1")
+    e_raw = feats["prosody"][:, 2].numpy()
+    # Interior frames must match waveform RMS (~ -1.96), NOT unnormalized STFT magnitude (~ +1.0)
+    interior = e_raw[5:-5]
+    assert -2.2 < float(np.median(interior)) < -1.7
+    e_norm = (interior - cfg.energy_mean) / cfg.energy_scale
+    assert float(np.max(e_norm)) < 2.0, f"Normalized energy {np.max(e_norm):.2f} too high (would clip at 3.0)"

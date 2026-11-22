@@ -21,11 +21,13 @@ VOICE ?= F1
 TEXT ?= 你好！欢迎使用汉语超轻量级语音合成系统。
 OUTPUT ?= output.wav
 DEVICE ?= $(shell [ "$$(uname -s)" = "Darwin" ] && echo mps || echo cpu)
-STEPS ?= 40000
-GAN_START ?= 6000
-HALF_LIFE ?= 30000
-TEACHER_HOLD ?= 4000
-TEACHER_RAMP ?= 16000
+STEPS ?= 60000
+GAN_START ?= 8000
+HALF_LIFE ?= 40000
+TEACHER_HOLD ?= 8000
+TEACHER_RAMP ?= 24000
+TEACHER_FINAL ?= 0.1
+FRAME_BUDGET ?= 4800
 RESUME ?=
 # Colors for terminal output
 CYAN := \033[36m
@@ -158,8 +160,8 @@ verify-overfit: ## G2: 32条均衡样本从零过拟合 (2000步, 无GAN) 并评
 		--gan-start 999999 \
 		--teacher-hold 200 \
 		--teacher-ramp 400 \
-		--teacher-final 0.0 \
-		--frame-budget 2400 \
+		--teacher-final 0.1 \
+		--frame-budget 4800 \
 		--eval-every 500 \
 		--save-every 500 \
 		--seed 20261116
@@ -267,11 +269,11 @@ _TRAIN_ARGS = --train "$(SNAP)/annotations/train.jsonl" \
 	--warmup 1000 \
 	--half-life "$(HALF_LIFE)" \
 	--gan-start "$(GAN_START)" \
-	--gan-ratio 0.7 \
+	--gan-ratio 0.5 \
 	--teacher-hold "$(TEACHER_HOLD)" \
 	--teacher-ramp "$(TEACHER_RAMP)" \
-	--teacher-final 0.0 \
-	--frame-budget 2400 \
+	--teacher-final "$(TEACHER_FINAL)" \
+	--frame-budget "$(FRAME_BUDGET)" \
 	--max-batch 32 \
 	--log-every 50 \
 	--eval-every 1000 \
@@ -323,6 +325,9 @@ export-onnx: ## 导出 PyTorch Checkpoint 为纯静态 ONNX 模型
 	@$(PYTHON) -m tiny_voca_zh.export \
 		--checkpoint "$(CHECKPOINT)" \
 		--output "weights/tiny-voca-zh.onnx"
+	@if [ -f "$(CHECKPOINT)" ] && [ "$$(cd $$(dirname "$(CHECKPOINT)") && pwd)/$$(basename "$(CHECKPOINT)")" != "$$(cd weights && pwd)/tiny-voca-zh.pt" ]; then \
+		cp "$(CHECKPOINT)" weights/tiny-voca-zh.pt 2>/dev/null || true; \
+	fi
 	@cp weights/tiny-voca-zh.onnx weights/tiny_voca_zh.onnx 2>/dev/null || true
 	@cp weights/tiny-voca-zh.json weights/tiny_voca_zh.json 2>/dev/null || true
 	@echo -e "$(GREEN)[SUCCESS] ONNX 导出成功: weights/tiny-voca-zh.onnx$(RESET)"

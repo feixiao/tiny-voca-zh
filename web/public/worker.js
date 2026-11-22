@@ -232,7 +232,8 @@ async function load() {
     status("正在加载已训练的语音合成模型…", 0.6);
     ort.env.wasm.wasmPaths = ORT;
     ort.env.wasm.numThreads = 2;
-    const modelResponse = await fetch("assets/model.onnx");
+    const modelVer = (config && config.step) ? config.step : "40000";
+    const modelResponse = await fetch("assets/model.onnx?v=" + modelVer);
     const modelBuffer = await modelResponse.arrayBuffer();
 
     status("正在初始化推理引擎…", 0.9);
@@ -243,6 +244,21 @@ async function load() {
   } catch (err) {
     postMessage({ type: "error", error: err.message });
   }
+}
+
+function limitPeak(samples, peak = 0.99) {
+  let loudest = 0;
+  for (let i = 0; i < samples.length; i++) {
+    let abs = Math.abs(samples[i]);
+    if (abs > loudest) loudest = abs;
+  }
+  if (loudest > peak && loudest > 0) {
+    let scale = peak / loudest;
+    for (let i = 0; i < samples.length; i++) {
+      samples[i] *= scale;
+    }
+  }
+  return samples;
 }
 
 async function synthesizeSentence(text, voiceIdx, speed, pitchShift, pitchRange) {
@@ -267,9 +283,10 @@ async function synthesizeSentence(text, voiceIdx, speed, pitchShift, pitchRange)
   };
 
   const results = await session.run(feeds);
-  const audioData = results.audio.data;
-  return new Float32Array(audioData);
+  const audioData = new Float32Array(results.audio.data);
+  return limitPeak(audioData);
 }
+
 
 function splitSentences(text) {
   return text.split(/([。！？!?；;\n]+)/).reduce((acc, part, idx, arr) => {

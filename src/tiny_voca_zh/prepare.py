@@ -41,23 +41,28 @@ def extract_features(wave: np.ndarray, config: Config, speaker: str = "F1"):
     filters = mel_filterbank(c.sample_rate, c.n_fft, c.n_mels)
     mel = torch.log(torch.maximum(filters @ mag[:, :frames], torch.tensor(1e-5))).T  # [frames, n_mels]
 
-    # Frame-level RMS energy
-    energy = torch.log(torch.maximum(torch.sqrt((mag[:, :frames] ** 2).mean(dim=0)), torch.tensor(1e-5)))
+    # Frame-level waveform RMS energy centered at i * hop (aligned with config energy_mean=-4.0)
+    padded_wave = torch.nn.functional.pad(wave_tensor, (c.n_fft // 2, c.n_fft // 2))
+    framed = padded_wave.unfold(0, c.n_fft, c.hop)[:frames]
+    win_sq = window ** 2
+    rms = torch.sqrt(((framed ** 2) * win_sq).sum(dim=1) / win_sq.sum().clamp_min(1e-9))
+    energy = torch.log(rms.clamp_min(1e-5))
 
-    # Speaker-aware F0 tracking limits and HMM voicing sensitivity
+    # Speaker-aware F0 tracking limits with 2048-sample male window and FFT autocorrelation octave rescue
     is_male = speaker.upper().startswith("M")
-    f0_min = 60.0 if is_male else 100.0
-    f0_max = 320.0 if is_male else 400.0
+    f0_min = 55.0 if is_male else 100.0
+    f0_max = 320.0 if is_male else 420.0
     ref_hz = 160.0 if is_male else 220.0
-    pyin_frame_length = c.n_fft
+    pyin_frame_length = 2048 if is_male else c.n_fft
 
     energy_np = energy.numpy()[:frames]
-    energy_gate = energy_np > max(-6.0, float(np.percentile(energy_np, 95)) - 3.8)
+    energy_gate = energy_np > max(-7.5, float(np.percentile(energy_np, 95)) - 4.2)
 
     try:
         import librosa
         import scipy.signal
-        f0, voiced_flag, voiced_prob = librosa.pyin(
+
+        f0_raw, vf_raw, vp_raw = librosa.pyin(
             wave,
             fmin=f0_min,
             fmax=f0_max,
@@ -71,11 +76,58 @@ def extract_features(wave: np.ndarray, config: Config, speaker: str = "F1"):
             no_trough_prob=0.03,
             fill_na=None,
         )
-        vf = np.nan_to_num(voiced_flag, nan=0.0)[:frames]
-        vp = np.nan_to_num(voiced_prob, nan=0.0)[:frames]
-        voiced_flag = (((vf > 0.5) | (vp > 0.15)) & energy_gate).astype(np.float32)
-        f0_clean = scipy.signal.medfilt(np.nan_to_num(f0, nan=ref_hz)[:frames], kernel_size=3)[:frames]
-        f0 = np.where(voiced_flag > 0.5, f0_clean, ref_hz)[:frames]
+        f0_raw = f0_raw[:frames]
+        vf = np.nan_to_num(vf_raw, nan=0.0)[:frames]
+        vp = np.nan_to_num(vp_raw, nan=0.0)[:frames]
+
+        # Vectorized normalized FFT autocorrelation per frame to rescue voiced dropouts and subharmonic locks
+        ac_pad = np.pad(wave, (pyin_frame_length // 2, pyin_frame_length // 2))
+        stride = ac_pad.strides[0]
+        ac_win = np.hanning(pyin_frame_length).astype(np.float32)
+        xw = np.lib.stride_tricks.as_strided(
+            ac_pad,
+            shape=(frames, pyin_frame_length),
+            strides=(c.hop * stride, stride),
+        ) * ac_win
+        nfft_ac = 2 * pyin_frame_length
+        fx = np.fft.rfft(xw, n=nfft_ac, axis=1)
+        ac = np.fft.irfft(fx * np.conj(fx), n=nfft_ac, axis=1)[:, :pyin_frame_length]
+        ac_norm = ac / (ac[:, :1] + 1e-12)
+
+        lag_min = max(1, int(c.sample_rate / f0_max))
+        lag_max = min(pyin_frame_length - 1, int(c.sample_rate / f0_min))
+        ac_slice = ac_norm[:, lag_min : lag_max + 1]
+        best_rel = np.argmax(ac_slice, axis=1)
+        peak_lag = lag_min + best_rel
+        peak_val = ac_slice[np.arange(frames), best_rel]
+        f0_ac = c.sample_rate / peak_lag.astype(np.float32)
+
+        # Prefer fundamental over 2x subharmonic when half-lag autocorrelation is nearly as strong
+        half_lag = np.maximum(lag_min, peak_lag // 2)
+        half_val = ac_norm[np.arange(frames), half_lag]
+        f0_ac_clean = np.where(
+            (peak_lag >= 2 * lag_min) & (half_val >= 0.92 * peak_val) & (half_val > 0.50),
+            c.sample_rate / half_lag.astype(np.float32),
+            f0_ac,
+        )
+
+        voiced_bool = ((vf > 0.5) | (vp > 0.15) | (peak_val > 0.48)) & energy_gate
+        voiced_flag = voiced_bool.astype(np.float32)
+
+        f0_out = np.where(np.isfinite(f0_raw), f0_raw, f0_ac_clean).astype(np.float32)
+        pyin_lag = np.clip(np.round(c.sample_rate / np.maximum(f0_out, f0_min)).astype(np.int64), lag_min, lag_max)
+        pyin_ac = ac_norm[np.arange(frames), pyin_lag]
+        bad_pyin = (~np.isfinite(f0_raw)) | (
+            (peak_val > 0.50)
+            & (
+                (pyin_ac < 0.75 * peak_val)
+                | (np.abs(np.log2(np.maximum(f0_out, 1.0) / f0_ac_clean)) > 0.45)
+            )
+        )
+        f0_out = np.where(bad_pyin & (peak_val > 0.45), f0_ac_clean, f0_out)
+        if int(voiced_bool.sum()) >= 3:
+            f0_out[voiced_bool] = scipy.signal.medfilt(f0_out[voiced_bool], kernel_size=3)
+        f0 = np.where(voiced_bool, f0_out, ref_hz)[:frames]
     except Exception:
         f0 = np.full(frames, ref_hz, dtype=np.float32)
         voiced_flag = energy_gate.astype(np.float32)
