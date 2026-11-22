@@ -365,7 +365,7 @@ clean: ## 清理 Python 字节码、pytest 缓存与临时音频
 	@find . -type f -name "*.pyc" -delete 2>/dev/null || true
 	@find . -type d -name "*.egg-info" -exec rm -rf {} + 2>/dev/null || true
 	@rm -rf .pytest_cache .coverage htmlcov
-	@rm -f output.wav runs/test_*.wav runs/fast_verify/test_*.wav
+	@rm -f output.wav runs/test_*.wav runs/fast_verify/test_*.wav weights/demo_checkpoint.pt
 	@echo -e "$(GREEN)[SUCCESS] 清理完成$(RESET)"
 
 clean-runs: ## 清理 runs 训练临时目录 (保留 checkpoint_best 与 weights)
