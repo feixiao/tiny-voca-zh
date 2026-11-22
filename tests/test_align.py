@@ -564,3 +564,37 @@ def test_align_audio_durations_onset_snapping_and_consonant_bounds():
     assert all(d >= 1 for d in durs_voiced)
     m_idx = p_voiced.tokens.index("m")
     assert durs_voiced[m_idx] <= 6
+
+def test_align_energy_valley_boundary_conditions_and_pinyin_base():
+    from tiny_voca_zh.align import _char_pinyin_base, _compute_frame_energy, _find_energy_valley
+
+    # 1. Valley with narrow range, empty matches, single-frame dropout, and genuine multi-frame pause
+    energy = np.full(40, -2.0, dtype=np.float32)
+    energy[8] = -8.0  # Spurious 1-frame dropout
+    energy[20:25] = -9.0  # Genuine 5-frame silence valley
+
+    assert _find_energy_valley(energy, lo=5, hi=6, anchor=5.5, threshold=-5.0) is None
+    assert _find_energy_valley(energy, lo=0, hi=8, anchor=4.0, threshold=-5.0) is None
+    assert _find_energy_valley(energy, lo=7, hi=10, anchor=8.0, threshold=-5.0) is None  # 1-frame dip ignored
+
+    v_best = _find_energy_valley(energy, lo=0, hi=40, anchor=22.0, threshold=-5.0)
+    assert v_best == (20, 25)
+
+    # 2. _compute_frame_energy with insufficient prosody length fallback
+    short_prosody = np.full((4, 3), -6.0, dtype=np.float32)
+    audio = np.full(2400, 0.5, dtype=np.float32)
+    # total_frames=10 > len(short_prosody)=4 -> falls back to audio RMS computation
+    e_fallback = _compute_frame_energy(audio, hop=240, total_frames=10, prosody=short_prosody)
+    assert len(e_fallback) == 10
+    assert not np.allclose(e_fallback, -6.0)
+
+    # Incompatible shape (1D prosody) fallback
+    e_1d_fallback = _compute_frame_energy(audio, hop=240, total_frames=10, prosody=np.zeros(30, dtype=np.float32))
+    assert len(e_1d_fallback) == 10
+
+    # 3. _char_pinyin_base conversion and ASCII preservation
+    assert _char_pinyin_base("好") == "hao"
+    assert _char_pinyin_base("，") == "，"
+    assert _char_pinyin_base(",") == ","
+    assert _char_pinyin_base("A") == "a"
+    assert _char_pinyin_base("9") == "9"
