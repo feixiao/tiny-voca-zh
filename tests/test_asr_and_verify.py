@@ -258,7 +258,7 @@ def test_make_overfit_subset_multi_speaker(tmp_path):
         counts_auto[r["speaker"]] = counts_auto.get(r["speaker"], 0) + 1
     assert counts_auto == {"F1": 2, "M1": 2, "F2": 2, "F3": 2}
 
-def test_split_dataset_multi_speaker(tmp_path):
+def test_split_dataset_multi_speaker(tmp_path, monkeypatch):
     import sys
     from pathlib import Path
     repo_root = str(Path(__file__).resolve().parent.parent)
@@ -300,6 +300,26 @@ def test_split_dataset_multi_speaker(tmp_path):
 
     assert {r["speaker"] for r in train_rows} == {"F1", "M1", "F2", "F3"}
     assert {r["speaker"] for r in val_rows} == {"F1", "M1", "F2", "F3"}
+    from scripts.split_dataset import main as split_main
+    cli_out = tmp_path / "cli_splits"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "split_dataset.py",
+            "--input", str(input_file),
+            "--output-dir", str(cli_out),
+            "--val-ratio", "0.2",
+            "--seed", "999",
+        ],
+    )
+    split_main()
+    assert (cli_out / "train.jsonl").exists()
+    assert (cli_out / "validation.jsonl").exists()
+    tr_cli_lines = (cli_out / "train.jsonl").read_text(encoding="utf-8").splitlines()
+    va_cli_lines = (cli_out / "validation.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(tr_cli_lines) == 64
+    assert len(va_cli_lines) == 16
 
 def test_annotate_cli_main(tmp_path, monkeypatch):
     import sys
