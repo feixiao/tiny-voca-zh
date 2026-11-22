@@ -33,7 +33,7 @@ LEGACY_IPA_SOURCES: dict[str, tuple[str, ...]] = {
 }
 
 LEGACY_TONE_ROWS = (0, 1, 2, 2, 1, 0)
-SPEAKER_TRANSFER = {"F1": "F2", "M1": "M2", "F2": "F2", "M2": "M2"}
+SPEAKER_TRANSFER = {"F1": "F2", "M1": "M2", "F2": "F2", "F3": "F2", "M2": "M2"}
 _EXCLUDED_EMBEDDINGS = {"tokens.weight", "stress.weight", "voices.weight", "frame_voices.weight"}
 
 

@@ -255,6 +255,16 @@ def test_legacy_warm_start_seeds_changed_embeddings_and_vocoder():
     assert torch.equal(target.frame_voices.weight[1], legacy.frame_voices.weight[1])
     assert torch.equal(target.vocoder.harmonic.weight, legacy.vocoder.harmonic.weight)
 
+    # Test target with F3 in speakers ("F1", "M1", "F2", "F3")
+    target_4spk = TinyVocaZh(Config(speakers=("F1", "M1", "F2", "F3")))
+    apply_legacy_warm_start(target_4spk, {
+        "config": {"speakers": ("F2", "M2")},
+        "frontend": {"symbols": symbols},
+        "model": legacy.state_dict(),
+    })
+    # F3 is seeded from legacy F2 (index 0)
+    assert torch.equal(target_4spk.voices.weight[3], legacy.voices.weight[0])
+    assert torch.equal(target_4spk.frame_voices.weight[3], legacy.frame_voices.weight[0])
     set_vocoder_trainable(target, False)
     assert not any(parameter.requires_grad for parameter in target.vocoder.parameters())
     set_vocoder_trainable(target, True)
