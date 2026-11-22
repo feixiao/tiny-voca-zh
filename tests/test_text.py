@@ -57,6 +57,9 @@ def test_text_normalization():
     assert normalize_numbers("总数是10000个") == "总数是一万个"
     assert normalize_numbers("最高可达999999") == "最高可达九十九万九千九百九十九"
     assert normalize_numbers("长卡号1234567") == "长卡号一二三四五六七"
+    assert normalize_numbers("耗时0.015秒") == "耗时零点零一五秒"
+    assert normalize_numbers("准确率99.9%") == "准确率百分之九十九点九"
+    assert normalize_numbers("气温35.5度") == "气温三十五点五度"
     # Full text normalization
     res = normalize_text("你好，世界！2026年欢迎您。")
     assert "二零二六" in res
