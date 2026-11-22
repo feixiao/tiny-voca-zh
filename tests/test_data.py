@@ -65,6 +65,23 @@ def test_bucket_sampler_speaker_balancing():
     b_restored = sampler.next()
     assert b_next == b_restored
 
+def test_bucket_sampler_four_speaker_balancing():
+    # 4 speakers with heavy imbalance: F1=70, M1=10, F2=10, F3=10
+    speakers = ["F1"] * 70 + ["M1"] * 10 + ["F2"] * 10 + ["F3"] * 10
+    lengths = [20] * 100
+    sampler = BucketSampler(lengths, frame_budget=100, max_batch=10, seed=42, pool=200, speakers=speakers)
+
+    sampled_counts = {"F1": 0, "M1": 0, "F2": 0, "F3": 0}
+    for _ in range(40):
+        batch = sampler.next()
+        for idx in batch:
+            sampled_counts[speakers[idx]] += 1
+
+    total = sum(sampled_counts.values())
+    proportions = {k: v / total for k, v in sampled_counts.items()}
+    for spk, p in proportions.items():
+        assert 0.15 <= p <= 0.35, f"Speaker {spk} proportion {p:.2%} outside expected ~25% balance range!"
+
 
 def test_collate_function():
     item1 = {
