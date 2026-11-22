@@ -455,6 +455,52 @@ def test_design_voice_candidates_cli(tmp_path, monkeypatch):
     assert meta["total_candidates"] == 12
     assert (freeze_dir / "yujie_ref.wav").exists()
     assert (freeze_dir / "shaonv_ref.wav").exists()
+
+
+def test_design_voice_candidates_four_voices_and_checkpoint_loading(tmp_path, monkeypatch):
+    import json
+    import sys
+    from pathlib import Path
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from scripts.design_voice_candidates import main as design_main
+    from tiny_voca_zh.config import Config
+    from tiny_voca_zh.model import TinyVocaZh
+
+    # 1. Create a lightweight test checkpoint
+    ckpt_path = tmp_path / "mock_weights.pt"
+    m = TinyVocaZh(Config()).eval()
+    torch.save({"step": 12345, "model": m.state_dict(), "config": m.config.to_dict()}, ckpt_path)
+
+    cand_dir = tmp_path / "cand_4spk"
+    freeze_dir = tmp_path / "freeze_4spk"
+    monkeypatch.setattr("sys.argv", [
+        "design_voice_candidates.py",
+        "--checkpoint", str(ckpt_path),
+        "--output-dir", str(cand_dir),
+        "--voices", "F1,M1,F2,F3",
+        "--freeze-references", str(freeze_dir),
+    ])
+    design_main()
+
+    meta_file = cand_dir / "candidates.json"
+    assert meta_file.exists()
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    assert meta["total_candidates"] == 14
+    assert meta["voices"] == ["F1", "M1", "F2", "F3"]
+    assert meta["sample_rate"] == 24000
+
+    # 2. Check all generated wav files exist and duration > 0
+    for cand in meta["candidates"]:
+        wav_path = cand_dir / cand["filename"]
+        assert wav_path.exists()
+        assert wav_path.stat().st_size > 1000
+        assert cand["duration_s"] > 0.0
+
+    # 3. Check reference freezing
+    assert (freeze_dir / "yujie_ref.wav").stat().st_size > 1000
+    assert (freeze_dir / "shaonv_ref.wav").stat().st_size > 1000
 def test_multi_voice_benchmark_cosine_distance_properties():
     import math
     import sys
