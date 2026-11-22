@@ -272,3 +272,80 @@ def test_split_dataset_multi_speaker(tmp_path):
 
     assert {r["speaker"] for r in train_rows} == {"F1", "M1", "F2", "F3"}
     assert {r["speaker"] for r in val_rows} == {"F1", "M1", "F2", "F3"}
+
+def test_annotate_cli_main(tmp_path, monkeypatch):
+    import sys
+    from tiny_voca_zh.annotate import main as annotate_main
+    from tiny_voca_zh.config import Config
+
+    cfg = Config()
+    features_dir = tmp_path / "features"
+    features_dir.mkdir(parents=True, exist_ok=True)
+
+    transcripts_file = tmp_path / "transcripts.jsonl"
+    transcripts_rows = []
+    feat_manifest_rows = []
+    speakers = ["F1", "M1", "F2", "F3"]
+
+    for idx, spk in enumerate(speakers):
+        uid = f"utt_{idx:03d}_{spk}"
+        text = f"你好，我是测试发音人{spk}。"
+        transcripts_rows.append({"id": uid, "text": text, "split": "train"})
+
+        frames = 20
+        feat_rel = f"feats_{spk}.pt"
+        feat_path = features_dir / feat_rel
+        torch.save({
+            "wave": torch.zeros(frames * cfg.hop),
+            "mel": torch.zeros(frames, cfg.n_mels),
+            "prosody": torch.zeros(frames, 3),
+        }, feat_path)
+
+        feat_manifest_rows.append({
+            "id": uid,
+            "path": feat_rel,
+            "frames": frames,
+            "speaker": spk,
+            "acoustic": "mock_acoustic",
+        })
+
+    with transcripts_file.open("w", encoding="utf-8") as f:
+        for r in transcripts_rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+    with (features_dir / "features.jsonl").open("w", encoding="utf-8") as f:
+        for r in feat_manifest_rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+    out_annotations = tmp_path / "annotations"
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "annotate",
+            "--features", str(features_dir),
+            "--transcripts", str(transcripts_file),
+            "--output", str(out_annotations),
+            "--split", "all",
+        ],
+    )
+
+    annotate_main()
+
+    meta_file = out_annotations / "annotations.json"
+    assert meta_file.exists()
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    assert meta["complete"] is True
+    assert meta["accepted"] == 4
+
+    train_out = out_annotations / "train.jsonl"
+    assert train_out.exists()
+    records = [json.loads(line) for line in train_out.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(records) == 4
+    annotated_speakers = {r["speaker"] for r in records}
+    assert annotated_speakers == {"F1", "M1", "F2", "F3"}
+    for r in records:
+        assert len(r["tokens"]) > 0
+        assert len(r["durations"]) == len(r["tokens"])
+        assert sum(r["durations"]) == r["frames"]
