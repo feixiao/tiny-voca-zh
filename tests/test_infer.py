@@ -60,7 +60,7 @@ def test_resolve_speaker_and_restrictions():
     cfg = Config()
     model = TinyVocaZh(cfg).eval()
 
-    assert AVAILABLE_VOICES == ("F1", "M1")
+    assert AVAILABLE_VOICES == ("F1", "M1", "F2", "F3")
     assert _resolve_speaker(model, "F1") == 0
     assert _resolve_speaker(model, "f1") == 0
     assert _resolve_speaker(model, "female") == 0
@@ -71,8 +71,11 @@ def test_resolve_speaker_and_restrictions():
     assert _resolve_speaker(model, "male") == 1
     assert _resolve_speaker(model, "MALE") == 1
 
-    with pytest.raises(ValueError, match="not yet available"):
-        _resolve_speaker(model, "F2")
+    # F2 (御姐音) and F3 (少女音) are supported
+    assert _resolve_speaker(model, "F2") == 0
+    assert _resolve_speaker(model, "yujie") == 0
+    assert _resolve_speaker(model, "F3") == 0
+    assert _resolve_speaker(model, "shaonv") == 0
 
     with pytest.raises(ValueError, match="not yet available"):
         _resolve_speaker(model, "M2")

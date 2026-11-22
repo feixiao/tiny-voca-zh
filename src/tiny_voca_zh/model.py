@@ -217,7 +217,7 @@ class SourceFilter(nn.Module):
     def _shape(source, response, fft, hop, window):
         return filtered(F.pad(source, (0, fft // 2)), response, fft, hop, window)[:, :source.shape[-1]]
 
-    def forward(self, hidden, f0, lengths, noise=None, phase=None, voiced=None):
+    def forward(self, hidden, f0, lengths, noise=None, phase=None, voiced=None, timbre_tilt=0.0):
         c = self.config
         frames = hidden.shape[1]
         samples = frames * c.hop
@@ -234,6 +234,9 @@ class SourceFilter(nn.Module):
             causal = 0.5 * (self._take(h[..., :c.cep_causal], here) + self._take(h[..., :c.cep_causal], following)) * self.causal_lifter
             anti = 0.5 * (self._take(h[..., c.cep_causal:split], here) + self._take(h[..., c.cep_causal:split], following)) * self.anti_lifter
             causal = torch.cat((causal[..., :1] + h[..., split:].flatten(1).gather(1, sub)[..., None], causal[..., 1:]), dim=-1)
+            if timbre_tilt != 0.0:
+                causal = causal.clone()
+                causal[..., 1] = causal[..., 1] + timbre_tilt
             harmonic_response = cepstrum_response(causal, anti, c.synth_fft)
 
             # Noise branch
@@ -403,7 +406,8 @@ class TinyVocaZh(nn.Module):
         pitch_range=1.0,
         pitch_jitter=0.0,
         voiced_vowels=True,
-        max_punct_frames=80
+        max_punct_frames=80,
+        timbre_tilt=0.0
     ):
         """Free-running Mandarin TTS synthesis."""
         if not math.isfinite(speed) or not 0.25 <= speed <= 4 or not math.isfinite(pitch_shift) or not 0 <= pitch_range <= 3:
@@ -442,7 +446,7 @@ class TinyVocaZh(nn.Module):
 
         gate = self.pause_gate(phone, hidden.dtype)
         voiced = (prosody[..., 1] > 0).float()
-        wave = self.vocoder(acoustic, self.frequency(pitch), frame_lengths, noise=noise.to(hidden.device) * gate, voiced=voiced) * gate
+        wave = self.vocoder(acoustic, self.frequency(pitch), frame_lengths, noise=noise.to(hidden.device) * gate, voiced=voiced, timbre_tilt=timbre_tilt) * gate
         return wave, frame_lengths * self.config.hop, {
             "durations": durations,
             "prosody": prosody,

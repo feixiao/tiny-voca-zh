@@ -19,8 +19,50 @@ _CLAUSE_SPLIT = re.compile(r'([，,、—]+)')
 _CLOSING_PUNCT = "”’'\")）】》"
 DEFAULT_WEIGHTS = Path(__file__).resolve().parent.parent.parent / "weights" / "tiny-voca-zh.pt"
 PEAK = 0.99
-AVAILABLE_VOICES: tuple[str, ...] = ("F1", "M1")
-RESERVED_VOICES: tuple[str, ...] = ("F2", "M2")
+AVAILABLE_VOICES: tuple[str, ...] = ("F1", "M1", "F2", "F3")
+RESERVED_VOICES: tuple[str, ...] = ("M2",)
+
+VOICE_PROFILES = {
+    "F1": {
+        "speaker_slot": "F1",
+        "speed": 1.0,
+        "pitch_shift": 0.0,
+        "pitch_range": 1.0,
+        "timbre_tilt": 0.0,
+        "name": "标准女声 (Serena)",
+    },
+    "M1": {
+        "speaker_slot": "M1",
+        "speed": 1.0,
+        "pitch_shift": 0.0,
+        "pitch_range": 1.0,
+        "timbre_tilt": 0.0,
+        "name": "标准男声 (Uncle Fu)",
+    },
+    "F2": {
+        "speaker_slot": "F1",
+        "speed": 0.96,
+        "pitch_shift": -0.28,
+        "pitch_range": 0.88,
+        "timbre_tilt": 0.25,
+        "name": "成熟御姐 (Vivian/Elena)",
+    },
+    "F3": {
+        "speaker_slot": "F1",
+        "speed": 1.08,
+        "pitch_shift": 0.16,
+        "pitch_range": 1.20,
+        "timbre_tilt": -0.25,
+        "name": "清脆少女 (Mia/Anna)",
+    },
+}
+
+VOICE_ALIASES = {
+    "F1": "F1", "FEMALE": "F1", "F": "F1", "SERENA": "F1",
+    "M1": "M1", "MALE": "M1", "M": "M1", "UNCLE_FU": "M1",
+    "F2": "F2", "YUJIE": "F2", "VIVIAN": "F2", "ELENA": "F2", "御姐": "F2", "御姐音": "F2",
+    "F3": "F3", "SHAONV": "F3", "MIA": "F3", "ANNA": "F3", "少女": "F3", "少女音": "F3",
+}
 def load_model(path=None, device="cpu", check_frontend=False):
     """Load a trained tiny-voca-zh checkpoint."""
     if path is None:
@@ -103,34 +145,47 @@ def limit_peak(wave: torch.Tensor, peak: float = PEAK) -> torch.Tensor:
     return wave
 
 
-def _resolve_speaker(model, voice: str) -> int:
+def resolve_voice_profile(voice: str) -> dict:
     v = voice.strip().upper()
     if v in RESERVED_VOICES:
         raise ValueError(
-            f"Voice {voice!r} is not yet available in tiny-voca-zh (only F1 and M1 are trained). "
-            f"Supported voices: {list(AVAILABLE_VOICES)} (F1: Female, M1: Male)."
+            f"Voice {voice!r} is not yet available in tiny-voca-zh. "
+            f"Supported voices: {list(AVAILABLE_VOICES)} (F1: Female, M1: Male, F2: 御姐, F3: 少女)."
         )
-    if v in ("F1", "FEMALE", "F"):
-        canonical = "F1"
-    elif v in ("M1", "MALE", "M"):
-        canonical = "M1"
-    else:
+    canonical = VOICE_ALIASES.get(v)
+    if not canonical or canonical not in VOICE_PROFILES:
         raise ValueError(
-            f"Unknown voice {voice!r}. Supported voices: {list(AVAILABLE_VOICES)} (F1: Female, M1: Male)."
+            f"Unknown voice {voice!r}. Supported voices: {list(AVAILABLE_VOICES)} (F1: Female, M1: Male, F2: 御姐, F3: 少女)."
         )
-    if canonical in model.config.speakers:
-        return model.config.speakers.index(canonical)
-    raise ValueError(f"Voice {canonical!r} not configured in model speakers: {model.config.speakers}")
+    return VOICE_PROFILES[canonical]
+
+
+def _resolve_speaker(model, voice: str) -> int:
+    profile = resolve_voice_profile(voice)
+    target_slot = profile["speaker_slot"]
+    if target_slot in model.config.speakers:
+        return model.config.speakers.index(target_slot)
+    return 0
+
 
 def _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range):
     device = next(model.parameters()).device
     tokens = torch.tensor([phones.ids], device=device)
     stress = torch.tensor([phones.stress], device=device)
-    speaker_id = _resolve_speaker(model, voice)
+    profile = resolve_voice_profile(voice)
+    target_slot = profile["speaker_slot"]
+    speaker_id = model.config.speakers.index(target_slot) if target_slot in model.config.speakers else 0
     speaker = torch.tensor([speaker_id], device=device)
+
+    eff_speed = speed * profile.get("speed", 1.0)
+    eff_pitch_shift = pitch_shift + profile.get("pitch_shift", 0.0)
+    eff_pitch_range = pitch_range * profile.get("pitch_range", 1.0)
+    timbre_tilt = profile.get("timbre_tilt", 0.0)
+
     audio, lengths, details = model.synthesize(
         tokens, stress, torch.tensor([len(phones)], device=device),
-        speaker, speed, pitch_shift, seed, pitch_range
+        speaker, speed=eff_speed, pitch_shift=eff_pitch_shift,
+        seed=seed, pitch_range=eff_pitch_range, timbre_tilt=timbre_tilt
     )
     if not torch.isfinite(audio).all():
         raise RuntimeError("model produced non-finite audio")
