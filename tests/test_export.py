@@ -100,6 +100,58 @@ def test_export_cli_main(tmp_path, monkeypatch):
         assert "timbre_tilt" in prof
         assert "speaker_slot" in prof
 
+
+
+def test_onnx_export_with_external_noise_and_determinism(tmp_path):
+    cfg = Config()
+    model = TinyVocaZh(cfg).eval()
+    onnx_path = tmp_path / "model_ext_noise.onnx"
+    export(model, onnx_path, external_noise=True)
+    assert onnx_path.exists()
+
+    session = ort.InferenceSession(str(onnx_path))
+    input_names = [i.name for i in session.get_inputs()]
+    assert "noise" in input_names
+
+    p = phonemize("外部噪声注入确定性测试。")
+    tokens = np.array([p.ids], dtype=np.int64)
+    stress = np.array([p.stress], dtype=np.int64)
+    feeds = {
+        "tokens": tokens,
+        "stress": stress,
+        "voice": np.array([0], dtype=np.int64),
+        "speed": np.array([1.0], dtype=np.float32),
+        "pitch_shift": np.array([0.0], dtype=np.float32),
+        "pitch_range": np.array([1.0], dtype=np.float32),
+    }
+
+    noise1 = np.random.randn(1, cfg.hop * cfg.max_frames).astype(np.float32)
+    audio1a, durs1a = session.run(None, {**feeds, "noise": noise1})
+    audio1b, durs1b = session.run(None, {**feeds, "noise": noise1})
+
+    # Exact deterministic reproducibility when supplied identical noise
+    assert np.array_equal(audio1a, audio1b)
+    assert np.array_equal(durs1a, durs1b)
+    assert np.isfinite(audio1a).all()
+
+    # Different noise yields different synthesis waveform
+    noise2 = np.random.randn(1, cfg.hop * cfg.max_frames).astype(np.float32)
+    audio2, _ = session.run(None, {**feeds, "noise": noise2})
+    assert not np.array_equal(audio1a, audio2)
+
+
+def test_export_cli_external_noise(tmp_path, monkeypatch):
+    from tiny_voca_zh.export import main
+    out_onnx = tmp_path / "cli_noise_model.onnx"
+    monkeypatch.setattr("sys.argv", [
+        "tiny-voca-zh-export",
+        "--external-noise",
+        "--output", str(out_onnx)
+    ])
+    main()
+    assert out_onnx.exists()
+    session = ort.InferenceSession(str(out_onnx))
+    assert "noise" in [i.name for i in session.get_inputs()]
 def test_onnx_runtime_trained_model_f2_f3_pitch_separation(tmp_path):
     import librosa
     import pytest
