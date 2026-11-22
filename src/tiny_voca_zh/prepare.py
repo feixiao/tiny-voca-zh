@@ -246,7 +246,7 @@ def main():
         work_items = []
         for af in audio_files:
             spk = args.speaker
-            for v in ("F1", "M1", "F2", "M2"):
+            for v in ("F1", "M1", "F2", "F3", "M2"):
                 if af.stem.endswith(f"_{v}"):
                     spk = v
                     break

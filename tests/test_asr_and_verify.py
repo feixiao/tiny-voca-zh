@@ -349,3 +349,55 @@ def test_annotate_cli_main(tmp_path, monkeypatch):
         assert len(r["tokens"]) > 0
         assert len(r["durations"]) == len(r["tokens"])
         assert sum(r["durations"]) == r["frames"]
+
+def test_prepare_cli_main(tmp_path, monkeypatch):
+    import soundfile as sf
+    import sys
+    from tiny_voca_zh.prepare import main as prepare_main
+    from tiny_voca_zh.config import Config
+
+    cfg = Config()
+    audio_dir = tmp_path / "audio"
+    audio_dir.mkdir(parents=True, exist_ok=True)
+
+    speakers = ["F1", "M1", "F2", "F3"]
+    for idx, spk in enumerate(speakers):
+        audio_file = audio_dir / f"utt_{idx:03d}_{spk}.wav"
+        t = np.arange(cfg.sample_rate) / cfg.sample_rate
+        freq = 200.0 + idx * 30.0
+        wave = (0.3 * np.sin(2 * np.pi * freq * t)).astype(np.float32)
+        sf.write(str(audio_file), wave, cfg.sample_rate)
+
+    out_features = tmp_path / "features"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "prepare",
+            "--inputs", str(audio_dir),
+            "--output", str(out_features),
+        ],
+    )
+
+    prepare_main()
+
+    prep_file = out_features / "preparation.json"
+    assert prep_file.exists()
+    prep = json.loads(prep_file.read_text(encoding="utf-8"))
+    assert prep["complete"] is True
+    assert prep["count"] == 4
+
+    feat_manifest = out_features / "features.jsonl"
+    assert feat_manifest.exists()
+    rows = [json.loads(line) for line in feat_manifest.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(rows) == 4
+    extracted_speakers = {r["speaker"] for r in rows}
+    assert extracted_speakers == {"F1", "M1", "F2", "F3"}
+
+    for r in rows:
+        pt_path = out_features / r["path"]
+        assert pt_path.exists()
+        data = torch.load(pt_path, map_location="cpu", weights_only=True)
+        assert torch.isfinite(data["wave"]).all()
+        assert torch.isfinite(data["mel"]).all()
+        assert torch.isfinite(data["prosody"]).all()
