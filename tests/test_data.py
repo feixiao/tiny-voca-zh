@@ -15,6 +15,42 @@ def test_continuous_pitch():
     assert trusted.shape == voiced.shape
     assert (curve >= 0.1).all()
 
+def test_continuous_pitch_persona_interpolation_and_octave_filtering():
+    import math
+    ref = 220.0
+
+    # 1. F2 profile: target ~185 Hz -> log(185/220) ~ -0.1733
+    f2_log = math.log(185.0 / ref)
+    pitch_f2 = torch.full((12,), f2_log)
+    # Inject an octave doubling spike (+ln(2) ~ 0.693 > tolerance 0.45) at frame 5
+    pitch_f2[5] = f2_log + 0.693
+    voiced_f2 = torch.zeros(12)
+    voiced_f2[2:9] = 1.0  # voiced core between frames 2 and 8
+
+    curve_f2, trusted_f2 = continuous_pitch(pitch_f2, voiced_f2, tolerance=0.45)
+    assert curve_f2.shape == (12,)
+    assert trusted_f2[5] == 0.0, "Octave jump should be filtered from trusted set"
+    assert abs(curve_f2[5].item() - f2_log) < 1e-4, "Spike at frame 5 should be interpolated smoothly"
+    # Boundaries 0..1 and 9..11 should replicate the nearest valid pitch
+    assert abs(curve_f2[0].item() - f2_log) < 1e-4
+    assert abs(curve_f2[11].item() - f2_log) < 1e-4
+
+    # 2. F3 profile: target ~285 Hz -> log(285/220) ~ +0.2589
+    f3_log = math.log(285.0 / ref)
+    pitch_f3 = torch.full((12,), f3_log)
+    # Inject an octave halving drop (-ln(2) ~ -0.693 < -tolerance) at frame 6
+    pitch_f3[6] = f3_log - 0.693
+    voiced_f3 = torch.zeros(12)
+    voiced_f3[3:8] = 1.0
+
+    curve_f3, trusted_f3 = continuous_pitch(pitch_f3, voiced_f3, tolerance=0.45)
+    assert trusted_f3[6] == 0.0, "Octave drop should be filtered from trusted set"
+    assert abs(curve_f3[6].item() - f3_log) < 1e-4
+
+    # 3. All unvoiced fallback to default
+    curve_uv, trusted_uv = continuous_pitch(torch.zeros(8), torch.zeros(8), default=-0.173)
+    assert (trusted_uv == 0.0).all()
+    assert torch.allclose(curve_uv, torch.full((8,), -0.173))
 
 def test_distribute_durations():
     sample_phone_id = next(iter(PHONE_IDS))
