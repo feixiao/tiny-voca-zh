@@ -160,16 +160,19 @@ def test_model_synthesize_all_speakers_and_batching():
 def test_phonetic_voicing_constraints():
     cfg = Config()
     model = TinyVocaZh(cfg).eval()
-    # Verify sonorants are in voiced_tokens
-    for s in ("m", "n", "l", "r", "y", "w"):
+    # Verify sonorants and core vowels are in voiced_tokens
+    for s in ("m", "n", "l", "r", "y", "w", "a", "o", "e", "i", "u", "v", "ir", "iz", "er"):
         assert model.voiced_tokens[SYMBOL_TO_ID[s]].item() is True
         assert model.unvoiced_tokens[SYMBOL_TO_ID[s]].item() is False
 
-    # Verify unvoiced consonants
-    for c in ("p", "t", "k", "s", "zh", "ch", "sh"):
+    # Verify unvoiced consonants (stops, affricates, fricatives)
+    for c in ("b", "p", "f", "d", "t", "g", "k", "h", "j", "q", "x", "zh", "ch", "sh", "z", "c", "s"):
         assert model.unvoiced_tokens[SYMBOL_TO_ID[c]].item() is True
         assert model.voiced_tokens[SYMBOL_TO_ID[c]].item() is False
 
+    # Verify punctuation inventory
+    for p_sym in (",", ".", "?", "!", ";", ":", '"', "'", "(", ")", "—", "…"):
+        assert model.punct_tokens[SYMBOL_TO_ID[p_sym]].item() is True
     # Run synthesize with raw negative prosody prediction
     model.prosody_head.bias.data[1] = -10.0  # Force unvoiced logits
     p = phonemize("你好，测试。")
