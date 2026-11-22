@@ -136,4 +136,64 @@ class AudioPlayerTest {
         assertFalse(player.isPlaying)
         assertTrue(sinks[0].isReleased)
     }
+    @Test
+    fun playbackLifecycleAndInterSentenceLeadSilence() {
+        var stateChanges = 0
+        val sinks = mutableListOf<MockAudioSink>()
+        val player = AudioPlayer(
+            sampleRate = 24000,
+            sinkFactory = {
+                val s = MockAudioSink()
+                sinks.add(s)
+                s
+            },
+            onStateChange = { stateChanges++ }
+        )
+
+        player.begin()
+        assertTrue("Player must be playing after begin()", player.isPlaying)
+        val initialChanges = stateChanges
+        assertTrue("Must notify onStateChange on begin()", initialChanges > 0)
+
+        // Add sentence 1
+        player.add(FloatArray(2400) { 1.0f })
+        // Add empty array (should be safely ignored)
+        player.add(FloatArray(0))
+        // Add sentence 2
+        player.add(FloatArray(2400) { 2.0f })
+
+        // Signal completion of utterance queuing
+        player.end()
+
+        // Wait for writer thread to finish playback naturally
+        val deadline = System.currentTimeMillis() + 2000
+        while (player.isPlaying && System.currentTimeMillis() < deadline) {
+            Thread.sleep(20)
+        }
+
+        assertFalse("Player must report not playing after queue drains", player.isPlaying)
+        assertEquals(1, sinks.size)
+        val sink = sinks[0]
+        assertTrue("Sink must be released after playback completes", sink.isReleased)
+
+        // Verify lead silence was inserted between sentence 1 (1.0f) and sentence 2 (2.0f)
+        val samples = sink.writtenSamples
+        assertTrue("Must contain sentence 1, silence, and sentence 2", samples.size > 4800)
+
+        // Check that sentence 1 (1.0f) is followed by silence (0.0f) then sentence 2 (2.0f)
+        assertEquals(1.0f, samples[0], 0.001f)
+        assertEquals(1.0f, samples[2399], 0.001f)
+        // In the silence window (index 2400..3599)
+        assertEquals(0.0f, samples[2450], 0.001f)
+        assertEquals(0.0f, samples[3500], 0.001f)
+        // In sentence 2
+        assertEquals(2.0f, samples[3650], 0.001f)
+        assertEquals(2.0f, samples.last(), 0.001f)
+
+        // Verify adding after stop is ignored
+        val sampleCountBefore = sink.writtenSamples.size
+        player.stop()
+        player.add(FloatArray(1000) { 4.0f })
+        assertEquals(sampleCountBefore, sink.writtenSamples.size)
+    }
 }
