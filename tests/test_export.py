@@ -926,3 +926,43 @@ def test_onnx_export_dsp_kernels_and_example_inputs():
     s_kernel = _synthesis_kernel(window)
     assert s_kernel.shape == (2 * (fft // 2 + 1), 1, fft)
     assert torch.isfinite(s_kernel).all()
+
+
+def test_exportable_module_synthesis_determinism_and_multi_voice():
+    from tiny_voca_zh.config import Config
+    from tiny_voca_zh.model import TinyVocaZh
+    from tiny_voca_zh.export import Exportable, example_inputs
+
+    cfg = Config(speakers=("F1", "M1", "F2", "F3"))
+    model = TinyVocaZh(cfg).eval()
+
+    # 1. Forward synthesis across all 4 target voices (F1, M1, F2, F3)
+    exp = Exportable(model, external_noise=False)
+    tokens, stress, _, speed, pitch_shift, pitch_range = example_inputs(length=12)
+
+    for v_idx in range(4):
+        voice = torch.tensor([v_idx])
+        wave, durs = exp(tokens, stress, voice, speed, pitch_shift, pitch_range)
+        assert wave.ndim == 2 and wave.shape[0] == 1
+        assert wave.shape[1] == durs.sum().item() * cfg.hop
+        assert durs.shape == (1, 12)
+        assert (durs >= 0).all() and durs.sum().item() >= 1
+        assert torch.isfinite(wave).all()
+
+    # 2. Bit-for-bit determinism with external noise
+    exp_noise = Exportable(model, external_noise=True)
+    noise = torch.randn(1, 20000)
+    w1, d1 = exp_noise(tokens, stress, torch.tensor([0]), speed, pitch_shift, pitch_range, noise=noise)
+    w2, d2 = exp_noise(tokens, stress, torch.tensor([0]), speed, pitch_shift, pitch_range, noise=noise)
+    assert torch.equal(d1, d2)
+    assert torch.equal(w1, w2)
+
+    # 3. Speed inverse duration scaling with trained weights
+    from tiny_voca_zh.infer import DEFAULT_WEIGHTS, load_model
+    if DEFAULT_WEIGHTS.exists():
+        model_trained = load_model(DEFAULT_WEIGHTS, "cpu", check_frontend=False)
+        exp_tr = Exportable(model_trained)
+        w_fast, d_fast = exp_tr(tokens, stress, torch.tensor([0]), torch.tensor([2.0]), pitch_shift, pitch_range)
+        w_slow, d_slow = exp_tr(tokens, stress, torch.tensor([0]), torch.tensor([0.5]), pitch_shift, pitch_range)
+        assert d_fast.sum().item() < d_slow.sum().item()
+        assert w_fast.shape[1] < w_slow.shape[1]
