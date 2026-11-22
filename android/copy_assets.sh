@@ -18,6 +18,11 @@ else
 fi
 
 cp "$ROOT_DIR/web/public/assets/pinyin_dict.json" "$DEST/pinyin_dict.json"
+if [ -f "$ROOT_DIR/web/public/assets/config.json" ]; then
+    cp "$ROOT_DIR/web/public/assets/config.json" "$DEST/config.json"
+elif [ -f "$ROOT_DIR/weights/tiny-voca-zh.json" ]; then
+    cp "$ROOT_DIR/weights/tiny-voca-zh.json" "$DEST/config.json"
+fi
 
 echo "Successfully synced assets:"
 ls -lh "$DEST"
