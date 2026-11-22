@@ -11,9 +11,17 @@ def test_model_parameters():
     cfg = Config()
     model = TinyVocaZh(cfg)
     total_params = sum(p.numel() for p in model.parameters())
-    # Should be approximately 4.54M parameters
-    assert 4_400_000 < total_params < 4_700_000
+    # Total parameter scale: 4.54M parameters
+    assert 4_530_000 < total_params < 4_550_000
 
+    # Lightweight physical Source-Filter vocoder: ~25.8k parameters
+    vocoder_params = sum(p.numel() for p in model.vocoder.parameters())
+    assert 25_000 < vocoder_params < 27_000
+    assert vocoder_params == 25_862
+
+    # 4-speaker model (F1, M1, F2, F3) parameter preservation
+    model_4spk = TinyVocaZh(Config(speakers=("F1", "M1", "F2", "F3")))
+    assert sum(p.numel() for p in model_4spk.parameters()) == total_params
 def test_config_invariants_and_serialization():
     from dataclasses import FrozenInstanceError
     from tiny_voca_zh.config import CHECKPOINT_FORMAT, ANNOTATION_VERSION
