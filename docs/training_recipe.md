@@ -44,7 +44,7 @@ python scripts/generate_audio_qwen.py \
 ```
 
 ### 核心机制：
-1. **发音人配置与音色克隆 (Speaker & Voice Cloning)**：默认使用 `CustomVoice` 内置发音人（`serena` 为 F1 女声，`uncle_fu` 为 M1 成熟普通话男声）；亦可使用 `Base` 模型传入 3~5 秒参考音频（`F1.wav`、`M1.wav`）进行零样本音色克隆（详见 [mac_studio_training_guide.md](mac_studio_training_guide.md#21-qwen3-tts-customvoice-内置-speaker-清单与选型依据)）。
+1. **发音人配置与音色克隆 (Speaker & Voice Cloning)**：默认使用 `CustomVoice` 内置发音人（`serena` 为 F1 女声播音员，`uncle_fu` 为 M1 成熟普通话男声，`vivian` 为 F2 成熟御姐音，`mia` 为 F3 清脆少女音）；亦可使用 `Base` 模型传入 3~5 秒参考音频进行零样本音色克隆（详见 [mac_studio_training_guide.md](mac_studio_training_guide.md#21-qwen3-tts-customvoice-内置-speaker-清单与选型依据)）。
 2. **ASR 自动筛查 (Screening)**：使用统一的无提示中文 ASR（`FunASR paraformer-zh`，不传参考文本 `initial_prompt`）识别合成出的音频，并在参考文本与识别结果两侧统一数字写法后计算 CER，剔除高于阈值的幻觉或含混片段。
 3. **峰值标准化 (Peak Normalization)**：标准化到 `0.95`，保存为 24 kHz 采样率的 PCM WAV/FLAC。
 4. **断点续跑 (Resumable)**：内部使用 SQLite 数据库记录已生成条目，随时可安全中断与恢复。
@@ -63,6 +63,7 @@ python -m tiny_voca_zh.prepare \
   --manifest data/qwen_recordings/manifest.jsonl \
   --output features \
   --speaker F1
+  # 注：亦可指定 M1、F2、F3，或省略 --speaker 自动根据音频后缀识别
 ```
 
 输出保存在 `features/` 目录，包含每条语音的 `.pt` 声学张量与汇总索引 `features.jsonl`。
@@ -172,9 +173,9 @@ python3 -m http.server -d web/public 8080
    ```bash
    make verify-overfit SNAP=data/snapshots/baseline
    ```
-   在 32 条均衡（16 F1 + 16 M1）多样化干净样本上从零训练 2000 步（关闭 GAN），并对比三种推理模式（A 全部给真实值 / B 只给真实时长 / C 完全由模型预测）的 CER。
+   在 32 条均衡（F1、M1、F2、F3 各 8 条，或双音色各 16 条）多样化干净样本上从零训练 2000 步（关闭 GAN），并对比三种推理模式（A 全部给真实值 / B 只给真实时长 / C 完全由模型预测）的 CER。
 3. **G3 干净对齐 vs 脏对齐对照实验（验证训练方式）**：
    ```bash
    make verify-ablation SNAP=data/snapshots/baseline
    ```
-   在完全相同的文本与随机种子下对比修复前后的对齐标注，确认未见验证集上的 `duration_length_error` 与 `mel` 稳定改善且 F1/M1 同步收益。
+   在完全相同的文本与随机种子下对比修复前后的对齐标注，确认未见验证集上的 `duration_length_error` 与 `mel` 稳定改善且各音色（F1/M1/F2/F3）同步收益。

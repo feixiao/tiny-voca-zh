@@ -56,7 +56,7 @@ flowchart TD
     end
 
     subgraph S2["阶段 2：教师合成与双层质检 (generate_audio_qwen.py)"]
-        A1 --> B["教师模型: Qwen3-TTS-12Hz-1.7B-CustomVoice<br/>F1 女声: serena | M1 男声: uncle_fu"]
+        A1 --> B["教师模型: Qwen3-TTS-12Hz-1.7B-CustomVoice<br/>F1: serena | M1: uncle_fu | F2: vivian | F3: mia"]
         B --> C["批量生成 32,000 段 24kHz 候选音频"]
         C --> D{"第 1 层：声学硬性筛查<br/>0.5s ≤ 时长 ≤ 35s<br/>峰值 < 0.999 & RMS ≥ 0.005"}
         D -- "不达标 (静音/爆音/过长)" --> REJ1["标记 rejected<br/>记录至 state.sqlite"]
@@ -69,7 +69,7 @@ flowchart TD
         F --> G["提取 4 大声学物理特征"]
         G --> G1["1. 原始波形 wave (24kHz)"]
         G --> G2["2. 80 维 Slaney Log-Mel 频谱 (n_fft=1024, hop=256)"]
-        G --> G3["3. 说话人自适应 pyin 基频 F0 & 清浊音标志<br/>(F1: 120~380Hz / M1: 65~290Hz)"]
+        G --> G3["3. 说话人自适应 pyin 基频 F0 & 清浊音标志<br/>(F1: 120~380Hz / M1: 65~290Hz / F2: 90~320Hz / F3: 150~450Hz)"]
         G --> G4["4. 帧级对数有效值能量 (Log RMS Energy)"]
         G1 & G2 & G3 & G4 --> H["打包保存 features/feat_*.pt + features.jsonl"]
     end
@@ -209,9 +209,10 @@ sequenceDiagram
 
 | Speaker | 推荐语言 / 口音 | 平均基频 $F_0$ | 实测 ASR 表现 | 选型结论 |
 | :--- | :--- | :--- | :--- | :--- |
-| **`serena`** | **中文（普通话女声）** | **~273 Hz** | **CER < 2.5%** | **【采用为 F1】温柔清澈，吐字规整中正，声韵母边界稳定** |
-| `vivian` | 中文（普通话女声） | ~247 Hz | CER 0.0% | 明快微带个性，但语速波动稍大 |
-| **`uncle_fu`** | **中文（成熟男声）** | **~160–210 Hz** | **CER < 5.0%** | **【采用为 M1】发音极其扎实，无任何口音与吞音** |
+| **`serena`** | **中文（普通话女声）** | **~245 Hz** | **CER < 2.5%** | **【采用为 F1】温柔清澈，吐字规整中正，声韵母边界稳定** |
+| **`uncle_fu`** | **中文（成熟男声）** | **~180 Hz** | **CER < 5.0%** | **【采用为 M1】发音极其扎实，无任何口音与吞音** |
+| **`vivian`** | **中文（成熟御姐音）** | **~185 Hz** | **CER 0.0%** | **【采用为 F2】沉稳干练，胸腔共鸣丰富，声线磁性成熟** |
+| **`mia`** | **中文（清脆少女音）** | **~285 Hz** | **CER 0.0%** | **【采用为 F3】清澈灵动，甜美活泼，音调明快** |
 | `dylan` | 中文（北京口音青年男声） | ~148 Hz | CER 15%~50% | **【弃用】北京腔极重，严重吞字、儿化音，Prompt 无法消除** |
 | `eric` | 中文（四川方言男声） | ~165 Hz | CER 50%~67% | **【弃用】成都市井方言，无法作为标准普通话基准** |
 
@@ -228,8 +229,7 @@ sequenceDiagram
   --device mps \
   --batch-size 32 \
   --cer-threshold 0.10 \
-  --speaker-f1 "serena" \
-  --speaker-m1 "uncle_fu"
+  --voices "F1,M1,F2,F3"
 ```
 
 - **断点自愈机制（Resumable）**：内部使用 `state.sqlite` 数据库追踪每一段音频的处理状态。若中途按 `Ctrl+C` 或电脑关机，**再次运行完全相同的命令，会自动跳过已通过的音频，精准断点续跑**。
@@ -249,8 +249,10 @@ sequenceDiagram
 #### 关键声学参数说明
 - **Log-Mel 频谱**：采用 Slaney 刻度，FFT 窗口大小 1024，帧移（Hop Size）256（约每 10.67 毫秒提取一帧），共 80 个频带通道。
 - **连续基频跟踪（`pyin` 算法）**：
-  - 女声（`F1`）：$F_0$ 搜索范围 `120.0 Hz ~ 380.0 Hz`，参考基准 230 Hz。
-  - 男声（`M1`，Uncle_Fu）：$F_0$ 搜索范围 `65.0 Hz ~ 290.0 Hz`，参考基准 150 Hz。
+  - 女声（`F1`，Serena）：$F_0$ 搜索范围 `120.0 Hz ~ 380.0 Hz`，参考基准 245 Hz。
+  - 男声（`M1`，Uncle_Fu）：$F_0$ 搜索范围 `65.0 Hz ~ 290.0 Hz`，参考基准 180 Hz。
+  - 御姐音（`F2`，Vivian）：$F_0$ 搜索范围 `90.0 Hz ~ 320.0 Hz`，参考基准 185 Hz。
+  - 少女音（`F3`，Mia）：$F_0$ 搜索范围 `150.0 Hz ~ 450.0 Hz`，参考基准 285 Hz。
 - **清浊音标志（Voiced Flag）**：区分元音（振动）与辅音（气流），中值滤波去噪平滑。
 
 ---
@@ -413,7 +415,20 @@ print(dict(db.execute("SELECT status, count(*) FROM clips GROUP BY status").fetc
   --voice M1 \
   --text "欢迎使用汉语超轻量级语音模型，今天的天气真不错。" \
   --output test_m1.wav
-```
+
+# 4. 试听成熟御姐音 (F2 Vivian)
+.venv/bin/python -m tiny_voca_zh.infer \
+  --checkpoint runs/mac_studio_zh_v1/checkpoint_latest.pt \
+  --voice F2 \
+  --text "成熟沉稳，明辨笃行；欢迎体验超轻量级汉语御姐音色。" \
+  --output test_f2.wav
+
+# 5. 试听清脆少女音 (F3 Mia)
+.venv/bin/python -m tiny_voca_zh.infer \
+  --checkpoint runs/mac_studio_zh_v1/checkpoint_latest.pt \
+  --voice F3 \
+  --text "你好呀！我是灵动可爱的少女音，今天一起开心地学习吧！" \
+  --output test_f3.wav
 
 ---
 
