@@ -745,7 +745,7 @@ def test_losses_and_discriminators_multi_persona():
     assert torch.isfinite(b_stft) and b_stft.item() > 0.0
     assert torch.isfinite(b_mel) and b_mel.item() > 0.0
 def test_training_system_objective_four_speakers_and_crops():
-    from tiny_voca_zh.train import TrainingSystem, crops, learning_rate
+    from tiny_voca_zh.train import TrainingSystem, crops, learning_rate, teacher_probability
 
     cfg = Config(speakers=("F1", "M1", "F2", "F3"))
     system = TrainingSystem(cfg)
@@ -851,6 +851,20 @@ def test_training_system_objective_four_speakers_and_crops():
     lr_1100 = learning_rate(1100, base=1e-3, warmup=100, half_life=1000)
     assert lr_0 < lr_100
     assert abs(lr_1100 - lr_100 * 0.5) < 1e-5
+
+    # Teacher probability decay schedule
+    assert teacher_probability(0, hold=200, ramp=1000, final=0.1) == 1.0
+    assert teacher_probability(200, hold=200, ramp=1000, final=0.1) == 1.0
+    assert abs(teacher_probability(700, hold=200, ramp=1000, final=0.1) - 0.55) < 1e-5
+    assert abs(teacher_probability(1200, hold=200, ramp=1000, final=0.1) - 0.1) < 1e-5
+    assert teacher_probability(2000, hold=200, ramp=1000, final=0.1) == 0.1
+
+    # Crops boundary size clamping when requested size exceeds shortest utterance
+    c_clamp_fake, c_clamp_real, _ = crops(
+        torch.randn(2, 500), torch.randn(2, 500), torch.tensor([300, 450]), size=600, count=2
+    )
+    assert c_clamp_fake.shape == (4, 300)
+    assert c_clamp_real.shape == (4, 300)
 def test_training_validation_and_listening_samples(tmp_path):
     import soundfile as sf
     from tiny_voca_zh.train import (
