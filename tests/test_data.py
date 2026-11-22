@@ -4,7 +4,7 @@ import torch
 from tiny_voca_zh.config import Config
 from tiny_voca_zh.data import continuous_pitch, BucketSampler, collate, AnnotatedDataset
 from tiny_voca_zh.annotate import distribute_durations
-from tiny_voca_zh.text import PHONE_IDS
+from tiny_voca_zh.text import FINAL_IDS, PHONE_IDS
 
 
 def test_continuous_pitch():
@@ -488,3 +488,82 @@ def test_annotated_dataset_options_and_metadata(tmp_path):
         assert False, "Empty manifest should raise ValueError"
     except ValueError as exc:
         assert "empty dataset manifest" in str(exc)
+def test_continuous_pitch_boundary_cases_and_outlier_filtering():
+    # 1. Exactly 1 voiced frame: flat broadcast across all frames
+    p1 = torch.tensor([0.0, 0.0, 0.75, 0.0, 0.0])
+    v1 = torch.tensor([0.0, 0.0, 1.0, 0.0, 0.0])
+    c1, t1 = continuous_pitch(p1, v1, default=0.0)
+    assert torch.allclose(c1, torch.full((5,), 0.75))
+    assert torch.equal(t1, v1)
+
+    # 2. Exactly 2 voiced frames: linear interpolation between, flat extrapolation outside
+    p2 = torch.tensor([0.0, 0.2, 0.0, 0.6, 0.0])
+    v2 = torch.tensor([0.0, 1.0, 0.0, 1.0, 0.0])
+    c2, t2 = continuous_pitch(p2, v2, default=0.0)
+    assert torch.allclose(c2, torch.tensor([0.2, 0.2, 0.4, 0.6, 0.6]))
+    assert torch.equal(t2, v2)
+
+    # 3. Outlier spike rejection via local median filter
+    p3 = torch.tensor([0.2, 0.21, 5.0, 0.22, 0.23])
+    v3 = torch.tensor([1.0, 1.0, 1.0, 1.0, 1.0])
+    c3, t3 = continuous_pitch(p3, v3, tolerance=0.45)
+    assert t3[2].item() == 0.0, "Spike at index 2 must be marked untrusted"
+    assert abs(c3[2].item() - 0.215) < 0.01, "Outlier must be smoothly bridged"
+
+    # 4. BucketSampler single speaker sets sampling_weights to None (uniform mode)
+    lengths = [10, 20, 30, 40, 50]
+    bs = BucketSampler(lengths, frame_budget=60, max_batch=4, seed=42, pool=16, speakers=["F1"] * 5)
+    assert bs.sampling_weights is None
+    batch = bs.next()
+    assert len(batch) <= 4
+    assert len(batch) * max(lengths[i] for i in batch) <= 60
+
+
+def test_annotated_dataset_caching_voicing_and_stress_clamping(tmp_path):
+    feat_dir = tmp_path / "features"
+    feat_dir.mkdir()
+
+    final_tok = next(iter(FINAL_IDS))
+    non_final_tok = 1  # consonant / punctuation
+    torch.save({
+        "mel": torch.randn(4, 80),
+        "wave": torch.randn(4 * 256),
+        "prosody": torch.tensor([
+            [0.1, 0.0, 50.0],
+            [0.2, 0.0, 52.0],
+            [0.3, 0.0, 55.0],
+            [0.4, 0.0, 56.0],
+        ])
+    }, feat_dir / "utt_test.pt")
+
+    manifest = tmp_path / "manifest_test.jsonl"
+    manifest.write_text(json.dumps({
+        "path": "features/utt_test.pt",
+        "tokens": [non_final_tok, final_tok],
+        "durations": [2, 2],
+        "frames": 4,
+        "speaker": "F1",
+        "stress": [-5, 999],  # out of bounds values
+    }) + "\n", encoding="utf-8")
+
+    cfg = Config()
+
+    # 1. voiced_vowels=False preserves pure acoustic unvoiced frames
+    ds_no_vowel = AnnotatedDataset(manifest, cfg, acoustic_root=tmp_path, cache=False, voiced_vowels=False)
+    item_no = ds_no_vowel[0]
+    assert (item_no["prosody"][:, 1] == 0.0).all()
+    assert ds_no_vowel._cache is None
+
+    # 2. voiced_vowels=True boosts vowel phoneme frames to 1.0
+    ds_with_vowel = AnnotatedDataset(manifest, cfg, acoustic_root=tmp_path, cache=True, voiced_vowels=True)
+    item_yes = ds_with_vowel[0]
+    assert (item_yes["prosody"][:2, 1] == 0.0).all()
+    assert (item_yes["prosody"][2:, 1] == 1.0).all()
+
+    # 3. Object caching identity
+    assert ds_with_vowel._cache is not None and 0 in ds_with_vowel._cache
+    assert ds_with_vowel[0] is item_yes
+
+    # 4. Stress values clamped strictly to [0, cfg.num_stress - 1]
+    assert item_yes["stress"][0].item() == 0
+    assert item_yes["stress"][1].item() == cfg.num_stress - 1
