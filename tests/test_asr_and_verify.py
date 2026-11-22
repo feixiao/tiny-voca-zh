@@ -987,3 +987,101 @@ def test_prepare_feature_extraction_fallbacks_and_manifest_resolution(tmp_path, 
     corrupt_wav = tmp_path / "corrupt.wav"
     corrupt_wav.write_bytes(b"not a valid audio file")
     assert _process_one((2, corrupt_wav, "corrupt_clip", "M1", out_feats_dir, cfg)) is None
+
+
+def test_asr_transcribe_preprocessing_and_backends():
+    from tiny_voca_zh.asr import (
+        ASRBackend,
+        _clean_paraformer_text,
+        _to_16k_mono,
+        compute_cer,
+        transcribe_asr,
+    )
+
+    # 1. _clean_paraformer_text
+    assert _clean_paraformer_text("") == ""
+    assert _clean_paraformer_text("今 天 天 气 @@好") == "今天天气好"
+    assert _clean_paraformer_text("open @@ai 是 一 家 公司") == "open ai 是一家公司"
+
+    # 2. _to_16k_mono transformations
+    w_16k = np.ones(16000, dtype=np.float32)
+    assert len(_to_16k_mono(w_16k, 16000)) == 16000
+
+    w_stereo = np.ones((16000, 2), dtype=np.float32)
+    res_stereo = _to_16k_mono(w_stereo, 16000)
+    assert res_stereo.ndim == 1 and len(res_stereo) == 16000
+
+    w_24k = np.ones(24000, dtype=np.float32)
+    res_24k = _to_16k_mono(w_24k, 24000)
+    assert len(res_24k) == 16000
+
+    w_empty = np.array([], dtype=np.float32)
+    assert len(_to_16k_mono(w_empty, 24000)) == 0
+
+    # 3. Early return for too-short (< 160 samples) or silent audio (< 1e-4)
+    class DummyModel:
+        pass
+
+    dummy_backend = ASRBackend("paraformer", DummyModel(), "dummy")
+    res_short = transcribe_asr(dummy_backend, np.ones(100), 16000)
+    assert res_short.text == "" and res_short.tokens == []
+
+    res_silent = transcribe_asr(dummy_backend, np.zeros(2000), 16000)
+    assert res_silent.text == "" and res_silent.tokens == []
+
+    # 4. Paraformer transcription & timestamp resolution
+    class MockParaformer:
+        def generate(self, input):
+            return [{
+                "text": "今 天 天 气 @@好",
+                "timestamp": [[100, 250], [250, 400], [400, 550], [550, 700], [700, 850]],
+            }]
+
+    para_backend = ASRBackend("paraformer", MockParaformer(), "mock-paraformer")
+    res_para = transcribe_asr(para_backend, np.ones(24000), 24000, with_timestamps=True)
+    assert res_para.text == "今天天气好"
+    assert len(res_para.tokens) == 5
+    assert [(t.text, t.start_sec, t.end_sec) for t in res_para.tokens] == [
+        ("今", 0.1, 0.25),
+        ("天", 0.25, 0.4),
+        ("天", 0.4, 0.55),
+        ("气", 0.55, 0.7),
+        ("好", 0.7, 0.85),
+    ]
+
+    # 5. Whisper transcription & timestamp resolution
+    class MockWhisperWord:
+        def __init__(self, word, start, end):
+            self.word = word
+            self.start = start
+            self.end = end
+
+    class MockWhisperSegment:
+        def __init__(self, text, words):
+            self.text = text
+            self.words = words
+
+    class MockWhisper:
+        def transcribe(self, wave, **kwargs):
+            words = [
+                MockWhisperWord("今天", 0.1, 0.4),
+                MockWhisperWord("天气", 0.4, 0.7),
+                MockWhisperWord("真好", 0.7, 1.0),
+            ]
+            return [MockWhisperSegment("今天天气真好", words)], None
+
+    whisp_backend = ASRBackend("whisper", MockWhisper(), "mock-whisper")
+    res_whisp = transcribe_asr(whisp_backend, np.ones(24000), 24000, with_timestamps=True)
+    assert res_whisp.text == "今天天气真好"
+    assert len(res_whisp.tokens) == 3
+    assert [(t.text, t.start_sec, t.end_sec) for t in res_whisp.tokens] == [
+        ("今天", 0.1, 0.4),
+        ("天气", 0.4, 0.7),
+        ("真好", 0.7, 1.0),
+    ]
+
+    # 6. compute_cer edge cases
+    assert compute_cer("", "") == 0.0
+    assert compute_cer("", "非空假设") == 1.0
+    assert compute_cer("非空参考", "") == 1.0
+    assert compute_cer("完全一致", "完全一致") == 0.0
