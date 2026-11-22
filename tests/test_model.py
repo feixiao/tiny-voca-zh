@@ -1196,3 +1196,46 @@ def test_source_filter_voicing_gate_and_crest_factor_reduction():
     lengths_half = torch.tensor([2])
     w_half = sf(hidden, f0_4, lengths_half)
     assert (w_half[:, 2 * cfg.hop:] == 0.0).all(), "Samples beyond lengths * hop must be identically 0"
+
+
+def test_model_expand_hard_prosody_and_frequency_clamping():
+    from tiny_voca_zh.model import TinyVocaZh, UtteranceTooLong
+
+    cfg = Config(speakers=("F1", "M1", "F2", "F3"))
+    model = TinyVocaZh(cfg).eval()
+
+    # 1. Frequency calculation and bounds clamping
+    log_f0_zero = torch.tensor([0.0])
+    assert abs(model.frequency(log_f0_zero).item() - cfg.pitch_reference_hz) < 1e-4
+
+    log_f0_extreme_low = torch.tensor([-10.0])
+    assert abs(model.frequency(log_f0_extreme_low).item() - cfg.f0_min) < 1e-4
+
+    log_f0_extreme_high = torch.tensor([10.0])
+    assert abs(model.frequency(log_f0_extreme_high).item() - cfg.f0_max) < 1e-4
+
+    # 2. Hard prosody bounds clamping (log_f0 in [-2.0, 1.5], voiced in {0, 1}, energy in [-4.5, 3.0])
+    pred = torch.tensor([[[-10.0, 2.5, -10.0], [10.0, -2.5, 10.0]]])
+    hard = TinyVocaZh.hard_prosody(pred)
+    assert hard[0, 0, 0].item() == -2.0
+    assert hard[0, 0, 1].item() == 1.0
+    assert hard[0, 0, 2].item() == -4.5
+    assert hard[0, 1, 0].item() == 1.5
+    assert hard[0, 1, 1].item() == 0.0
+    assert hard[0, 1, 2].item() == 3.0
+
+    # 3. UtteranceTooLong exception when duration exceeds max_frames
+    token_mask = torch.ones(1, 2, dtype=torch.bool)
+    huge_durs = torch.tensor([[cfg.max_frames, 1]])
+    hidden = torch.randn(1, 2, cfg.channels)
+    speakers = torch.tensor([0])
+    with pytest.raises(UtteranceTooLong, match="utterance exceeds max_frames"):
+        model.expand(hidden, huge_durs, token_mask, speakers)
+
+    # 4. Expansion 3D frame relative position and masking integrity
+    normal_durs = torch.tensor([[3, 2]])
+    exp_h, exp_mask, exp_lens = model.expand(hidden, normal_durs, token_mask, speakers)
+    assert exp_h.shape == (1, 5, cfg.channels)
+    assert exp_lens.item() == 5
+    assert exp_mask.sum().item() == 5
+    assert torch.isfinite(exp_h).all()
