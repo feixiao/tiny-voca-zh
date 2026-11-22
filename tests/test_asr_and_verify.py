@@ -807,3 +807,93 @@ def test_cmd_ablation_report_four_speakers(tmp_path, monkeypatch):
     for spk in ("F1", "M1", "F2", "F3"):
         assert spk in report["clean"]["200"]["by_speaker"]
         assert spk in report["dirty"]["200"]["by_speaker"]
+def test_cmd_rescreen_acoustic_and_asr_filtering(tmp_path, monkeypatch):
+    import argparse
+    import json
+    import sys
+    from pathlib import Path
+    import numpy as np
+    import soundfile as sf
+
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+
+    import scripts.verify_training as vt_module
+    from scripts.verify_training import cmd_rescreen
+    from tiny_voca_zh.asr import ASRBackend, ASRResult
+
+    audio_dir = tmp_path / "audio"
+    audio_dir.mkdir()
+    out_dir = tmp_path / "output"
+    out_dir.mkdir()
+
+    # 1. Normal speech (F1)
+    wav_good = audio_dir / "good.wav"
+    samples = 24000  # 1.0s
+    audio_good = np.sin(np.linspace(0, 100, samples)).astype(np.float32) * 0.1
+    sf.write(str(wav_good), audio_good, 24000)
+
+    # 2. Silent audio (peak < 1e-4)
+    wav_silent = audio_dir / "silent.wav"
+    sf.write(str(wav_silent), np.zeros(24000, dtype=np.float32), 24000)
+
+    # 3. Too short (< 0.5s)
+    wav_short = audio_dir / "short.wav"
+    sf.write(str(wav_short), audio_good[:4000], 24000)
+
+    # 4. High CER transcript mismatch
+    wav_bad_cer = audio_dir / "bad_cer.wav"
+    sf.write(str(wav_bad_cer), audio_good, 24000)
+
+    manifest = tmp_path / "manifest.jsonl"
+    rows = [
+        {"id": "utt_1", "speaker": "F1", "text": "你好世界", "audio": "audio/good.wav"},
+        {"id": "utt_2", "speaker": "F1", "text": "静音音频", "audio": "audio/silent.wav"},
+        {"id": "utt_3", "speaker": "M1", "text": "太短音频", "audio": "audio/short.wav"},
+        {"id": "utt_4", "speaker": "F2", "text": "真实文本", "audio": "audio/bad_cer.wav"},
+    ]
+    with manifest.open("w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+
+    class MockASR:
+        model_name = "mock-asr"
+
+    def mock_load_asr(backend="auto", device="cpu"):
+        return ASRBackend("mock", MockASR(), "mock-asr")
+
+    def mock_transcribe_asr(asr, wave, sample_rate=24000, with_timestamps=False):
+        return ASRResult("你好世界")
+
+    monkeypatch.setattr(vt_module, "load_asr", mock_load_asr)
+    monkeypatch.setattr(vt_module, "transcribe_asr", mock_transcribe_asr)
+
+    args = argparse.Namespace(
+        manifest=manifest,
+        audio_root=tmp_path,
+        limit=None,
+        asr_backend="auto",
+        threshold=0.10,
+        output=out_dir,
+    )
+    ret = cmd_rescreen(args)
+    assert ret == 0
+
+    report = json.loads((out_dir / "rescreen.json").read_text(encoding="utf-8"))
+    assert report["gate"] == "G0_rescreen"
+    assert report["total"] == 4
+    assert report["accepted"] == 1
+    assert report["rejected"] == 3
+    assert report["passed"] is True
+
+    screened = [json.loads(l) for l in (out_dir / "manifest.screened.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    rejected = [json.loads(l) for l in (out_dir / "manifest.rejected.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert len(screened) == 1
+    assert screened[0]["id"] == "utt_1"
+    assert len(rejected) == 3
+
+    reasons_by_id = {r["id"]: r.get("reject_reasons") for r in rejected}
+    assert "silent_audio" in reasons_by_id["utt_2"]
+    assert "duration_out_of_range" in reasons_by_id["utt_3"]
+    assert any("asr_cer_too_high" in reason for reason in reasons_by_id["utt_4"])
