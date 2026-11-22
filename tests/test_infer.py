@@ -563,3 +563,78 @@ def test_speak_text_multi_sentence_paragraph_and_seed_determinism():
     w_fast, _ = speak_text(model, sample_phrase, voice="F3", speed=1.5)
     w_slow, _ = speak_text(model, sample_phrase, voice="F3", speed=0.7)
     assert len(w_fast) < len(w_slow), f"Expected fast ({len(w_fast)}) < slow ({len(w_slow)})"
+def test_infer_cli_error_handling_and_fallback_loading(tmp_path, monkeypatch):
+    import pytest
+    from tiny_voca_zh.infer import main
+
+    # 1. Invalid voice argument raises ValueError
+    monkeypatch.setattr("sys.argv", ["tiny-voca-zh-speak", "--voice", "INVALID_PERSONA"])
+    with pytest.raises(ValueError, match="Unknown voice 'INVALID_PERSONA'"):
+        main()
+
+    # 2. Non-existent checkpoint path falls back to initialized model with warning
+    out_fallback = tmp_path / "fallback_ckpt.wav"
+    monkeypatch.setattr("sys.argv", [
+        "tiny-voca-zh-speak",
+        "--checkpoint", str(tmp_path / "non_existent_weights.pt"),
+        "--text", "回退模型生成测试。",
+        "--output", str(out_fallback)
+    ])
+    main()
+    assert out_fallback.exists() and out_fallback.stat().st_size > 1000
+
+    # 3. Non-existent text-file falls back to --text parameter
+    out_missing_txt = tmp_path / "fallback_text.wav"
+    monkeypatch.setattr("sys.argv", [
+        "tiny-voca-zh-speak",
+        "--text-file", str(tmp_path / "missing_file.txt"),
+        "--text", "从回退文本合成语音测试。",
+        "--output", str(out_missing_txt)
+    ])
+    main()
+    assert out_missing_txt.exists() and out_missing_txt.stat().st_size > 1000
+
+    # 4. Nested output directory creation
+    out_nested = tmp_path / "deep" / "nested" / "dir" / "nested_out.wav"
+    monkeypatch.setattr("sys.argv", [
+        "tiny-voca-zh-speak",
+        "--text", "创建深层目录测试。",
+        "--output", str(out_nested)
+    ])
+    main()
+    assert out_nested.exists() and out_nested.stat().st_size > 1000
+
+
+def test_speak_details_pitch_linearity_and_hop_conservation():
+    from tiny_voca_zh.infer import speak
+
+    cfg = Config()
+    model = TinyVocaZh(cfg).eval()
+
+    sample_text = "测试音高线性偏移与帧数采样守恒。"
+    w_base, p_base, d_base = speak(model, sample_text, voice="F1", pitch_shift=0.0, seed=777)
+    w_shift, p_shift, d_shift = speak(model, sample_text, voice="F1", pitch_shift=0.5, seed=777)
+
+    # 1. Details dict structure & duration conservation
+    for d in (d_base, d_shift):
+        assert "durations" in d
+        assert "prosody" in d
+        assert "pitch" in d
+        assert "frame_mask" in d
+        assert d["durations"].shape[1] == len(p_base.ids)
+        assert d["pitch"].shape[1] == d["frame_mask"].shape[1]
+
+    # Hop sample conservation
+    total_samples = d_base["durations"].sum().item() * cfg.hop
+    assert len(w_base) == total_samples
+    assert len(w_shift) == total_samples
+
+    # 2. Pitch shift exact linearity: pitch diff is identically 0.5 across all frames
+    pitch_diff = d_shift["pitch"] - d_base["pitch"]
+    assert torch.allclose(pitch_diff, torch.tensor(0.5), atol=1e-5)
+
+    # 3. Timbre tilt override produces bounded waveforms under peak limit
+    w_tilt_pos, _, _ = speak(model, sample_text, voice="F2", timbre_tilt=0.4, seed=777)
+    w_tilt_neg, _, _ = speak(model, sample_text, voice="F3", timbre_tilt=-0.4, seed=777)
+    assert w_tilt_pos.abs().max().item() <= 0.99001
+    assert w_tilt_neg.abs().max().item() <= 0.99001

@@ -193,4 +193,49 @@ class CharacterSwitchTest {
         assertFalse("UI must not report playing after stop", ui.playing)
         assertFalse("Player must not report active after stop", mockPlayer.isPlaying)
     }
+    @Test
+    fun synthesisResultMetricsAndStateTransitions() {
+        val ui = UiState()
+        ui.phase = UiPhase.Synthesizing
+        ui.statusText = "正在合成…"
+        ui.playing = true
+
+        val mockPlayer = AudioPlayer(
+            sampleRate = 24000,
+            sinkFactory = { AudioPlayerTest.MockAudioSink() },
+            onStateChange = {}
+        )
+
+        fun stopAudio() {
+            mockPlayer.stop()
+            ui.playing = false
+            if (ui.phase == UiPhase.Synthesizing) {
+                ui.phase = UiPhase.Ready
+                ui.statusText = "准备就绪"
+            }
+        }
+
+        // 1. Stopping during active synthesis safely resets UI to Ready state
+        stopAudio()
+        assertEquals(UiPhase.Ready, ui.phase)
+        assertEquals("准备就绪", ui.statusText)
+        assertFalse("ui.playing must be false", ui.playing)
+
+        // 2. SynthesisResult invariants: duration, rtf, sampleRate
+        val pcm = FloatArray(48000) { 0.42f }
+        val duration = pcm.size.toFloat() / 24000f
+        val elapsed = 0.05f
+        val rtf = elapsed / maxOf(duration, 0.01f)
+        val result = SynthesisResult(pcm, duration, elapsed, rtf, 24000)
+
+        assertEquals(2.0f, result.duration, 1e-4f)
+        assertEquals(0.05f, result.elapsed, 1e-4f)
+        assertEquals(0.025f, result.rtf, 1e-4f)
+        assertEquals(24000, result.sampleRate)
+        assertEquals(48000, result.audio.size)
+
+        // 3. Peak amplitude folding invariant
+        val peak = pcm.fold(0f) { m, x -> maxOf(m, kotlin.math.abs(x)) }
+        assertEquals(0.42f, peak, 1e-4f)
+    }
 }
