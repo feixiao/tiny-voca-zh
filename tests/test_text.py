@@ -211,6 +211,24 @@ def test_tone_sandhi():
     p_mama = g2p("妈妈")
     assert p_mama[2:] == [("m", 5), ("a", 5)]
 
+    # 日历与序数中的“一”保持原调 tone 1
+    for cal in ("周一", "初一", "礼拜一"):
+        assert g2p(cal)[-2:] == [("y", 1), ("i", 1)], f"{cal} must maintain tone 1"
+
+    # 数词叠字豁免轻声 vs 普通叠词轻声
+    p_sansan = g2p("三三两两")
+    assert p_sansan[2:4] == [("s", 1), ("an", 1)], "数词叠字三三不应变轻声"
+    assert p_sansan[6:] == [("l", 5), ("iang", 5)], "非数词叠词两两第二字应变轻声"
+
+    # 动态助词与名词后缀轻声 (着, 过, 头, 子)
+    assert g2p("看着")[-2:] == [("zh", 5), ("e", 5)]
+    assert g2p("走过")[-2:] == [("g", 5), ("uo", 5)]
+    assert g2p("石头")[-2:] == [("t", 5), ("ou", 5)]
+    assert g2p("屋子")[-2:] == [("z", 5), ("iz", 5)]
+
+    # 空输入边界保护
+    assert apply_tone_sandhi([]) == []
+
 def test_phonemize():
     p = phonemize("你好，中国！")
     assert p.tokens[0] == BOS
