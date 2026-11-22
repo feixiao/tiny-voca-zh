@@ -567,3 +567,49 @@ def test_annotated_dataset_caching_voicing_and_stress_clamping(tmp_path):
     # 4. Stress values clamped strictly to [0, cfg.num_stress - 1]
     assert item_yes["stress"][0].item() == 0
     assert item_yes["stress"][1].item() == cfg.num_stress - 1
+
+
+def test_collate_four_personas_heterogeneous_padding():
+    from tiny_voca_zh.data import collate
+
+    cfg = Config(speakers=("F1", "M1", "F2", "F3"))
+
+    # Heterogeneous lengths across all 4 personas: F1 (idx 0), M1 (idx 1), F2 (idx 2), F3 (idx 3)
+    items = []
+    speaker_indices = [0, 1, 2, 3]
+    token_lens = [5, 7, 4, 9]
+    frame_lens = [10, 16, 8, 20]
+
+    for s_idx, t_len, f_len in zip(speaker_indices, token_lens, frame_lens):
+        items.append({
+            "tokens": torch.arange(1, t_len + 1, dtype=torch.long),
+            "stress": torch.full((t_len,), s_idx, dtype=torch.long),
+            "durations": torch.full((t_len,), f_len // t_len + 1, dtype=torch.long),
+            "speaker": s_idx,
+            "wave": torch.ones(f_len * cfg.hop),
+            "mel": torch.ones(f_len, cfg.n_mels),
+            "prosody": torch.ones(f_len, 3),
+            "pitch_trusted": torch.ones(f_len),
+        })
+
+    batch = collate(items)
+
+    # 1. Batch dimension & length invariants
+    assert batch["tokens"].shape == (4, 9)
+    assert batch["speakers"].tolist() == [0, 1, 2, 3]
+    assert batch["token_lengths"].tolist() == [5, 7, 4, 9]
+    assert batch["frame_lengths"].tolist() == [10, 16, 8, 20]
+
+    # 2. Strict right-zero-padding on shortest item (idx 2, F2, t_len=4, f_len=8)
+    assert (batch["tokens"][2, 4:] == 0).all()
+    assert (batch["stress"][2, 4:] == 0).all()
+    assert (batch["durations"][2, 4:] == 0).all()
+    assert (batch["mel"][2, 8:] == 0).all()
+    assert (batch["wave"][2, 8 * cfg.hop:] == 0).all()
+    assert (batch["prosody"][2, 8:] == 0).all()
+    assert (batch["pitch_trusted"][2, 8:] == 0).all()
+
+    # 3. Valid unpadded frame integrity on shortest item
+    assert (batch["mel"][2, :8] == 1.0).all()
+    assert (batch["wave"][2, :8 * cfg.hop] == 1.0).all()
+    assert (batch["tokens"][2, :4] == torch.tensor([1, 2, 3, 4])).all()
