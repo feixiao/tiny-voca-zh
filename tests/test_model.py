@@ -1434,3 +1434,73 @@ def test_model_expand_invariants_and_rope_relative_shift():
     assert torch.allclose(dot_1_0, dot_3_2, atol=1e-5)
     assert torch.allclose(dot_1_0, dot_5_4, atol=1e-5)
     assert torch.allclose(dot_1_0, dot_7_6, atol=1e-5)
+
+
+def test_model_synthesize_batching_voiced_priors_and_guards():
+    import pytest
+    import torch
+    from tiny_voca_zh.config import Config
+    from tiny_voca_zh.model import TinyVocaZh
+    from tiny_voca_zh.text import phonemize
+
+    cfg = Config(speakers=("F1", "M1", "F2", "F3"), max_tokens=64)
+    model = TinyVocaZh(cfg).eval()
+
+    # 1. model.encode argument validation guards
+    good_tokens = torch.tensor([[1, 5, 2]])
+    good_stress = torch.tensor([[0, 1, 0]])
+    good_lens = torch.tensor([3])
+    good_spk = torch.tensor([0])
+
+    with pytest.raises(ValueError, match="expected tokens"):
+        model.encode(good_tokens[0], good_stress, good_lens, good_spk)
+    with pytest.raises(ValueError, match="expected tokens"):
+        model.encode(good_tokens, good_stress[0], good_lens, good_spk)
+    with pytest.raises(ValueError, match="expected tokens"):
+        model.encode(good_tokens, good_stress, torch.tensor([[3]]), good_spk)
+    with pytest.raises(ValueError, match="invalid token length"):
+        model.encode(good_tokens, good_stress, torch.tensor([0]), good_spk)
+    with pytest.raises(ValueError, match="invalid token length"):
+        model.encode(good_tokens, good_stress, torch.tensor([4]), good_spk)
+
+    # 2. Batch synthesis with unequal utterance lengths (B=2)
+    p1 = phonemize("你好！")
+    p2 = phonemize("今天天气真好，我们一起出去走走吧！")
+    b_tokens = torch.nn.utils.rnn.pad_sequence([torch.tensor(p1.ids), torch.tensor(p2.ids)], batch_first=True)
+    b_stress = torch.nn.utils.rnn.pad_sequence([torch.tensor(p1.stress), torch.tensor(p2.stress)], batch_first=True)
+    b_lens = torch.tensor([len(p1), len(p2)])
+    b_spk = torch.tensor([0, 1])
+
+    wave, sample_lens, details = model.synthesize(b_tokens, b_stress, b_lens, b_spk, seed=42)
+    assert wave.shape[0] == 2
+    assert (sample_lens == details["durations"].sum(1) * cfg.hop).all()
+    assert torch.isfinite(wave).all()
+
+    # Verify zero-padding beyond sample_lens for shorter sequence
+    assert sample_lens[0] < wave.shape[1]
+    assert (wave[0, sample_lens[0]:] == 0.0).all(), "Padding steps in batch waveform must be exactly zero"
+
+    # 3. Voiced prior knowledge injection on vowels and unvoiced consonants
+    _, _, d_vv = model.synthesize(b_tokens, b_stress, b_lens, b_spk, voiced_vowels=True, seed=42)
+    _, _, d_no_vv = model.synthesize(b_tokens, b_stress, b_lens, b_spk, voiced_vowels=False, seed=42)
+
+    # In d_vv, vowel logits are clamped >= 2.0 and unvoiced <= -2.0
+    assert d_vv["prosody"][..., 1].max().item() >= 2.0
+    assert d_vv["prosody"][..., 1].min().item() <= -2.0
+    # In d_no_vv, random model logits are unclamped
+    assert not torch.allclose(d_vv["prosody"], d_no_vv["prosody"])
+
+    # 4. Punctuation duration clamping via max_punct_frames
+    _, _, d_p2 = model.synthesize(b_tokens, b_stress, b_lens, b_spk, max_punct_frames=2, seed=42)
+    punct_mask = model.punct_tokens[b_tokens]
+    punct_durs = d_p2["durations"][punct_mask]
+    assert (punct_durs <= 2).all(), f"All punctuation durations must be <= 2 frames, got {punct_durs}"
+
+    # 5. Pitch jitter determinism and acoustic impact
+    w_j0, _, d_j0 = model.synthesize(b_tokens, b_stress, b_lens, b_spk, pitch_jitter=0.0, seed=123)
+    w_j1, _, d_j1 = model.synthesize(b_tokens, b_stress, b_lens, b_spk, pitch_jitter=0.7, seed=123)
+    w_j1_rep, _, d_j1_rep = model.synthesize(b_tokens, b_stress, b_lens, b_spk, pitch_jitter=0.7, seed=123)
+
+    assert not torch.allclose(d_j0["pitch"], d_j1["pitch"])
+    assert torch.equal(d_j1["pitch"], d_j1_rep["pitch"])
+    assert torch.equal(w_j1, w_j1_rep)
