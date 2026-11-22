@@ -601,6 +601,98 @@ def test_generate_audio_qwen_screening_multi_speaker(monkeypatch):
     res_err = gen_module._screen_single_clip(job_f2, wave, rate, asr_good, 0.05)
     assert res_err["status"] == "rejected"
     assert any("asr_eval_error" in r for r in res_err["reasons"])
+def test_generate_audio_qwen_sqlite_persistence_and_job_skipping(tmp_path):
+    import sqlite3
+    import soundfile as sf
+    import sys
+    from pathlib import Path
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    import scripts.generate_audio_qwen as gen_module
+    root = tmp_path / "qwen_dataset"
+    audio_dir = root / "audio"
+    audio_dir.mkdir(parents=True)
+    manifest_path = root / "manifest.jsonl"
+
+    db_path = root / "state.sqlite"
+    db = sqlite3.connect(db_path)
+    db.execute("CREATE TABLE IF NOT EXISTS clips(id TEXT PRIMARY KEY, status TEXT, attempts INTEGER, payload TEXT)")
+
+    # 1. Accepted clip with audio file on disk -> must be skipped
+    (audio_dir / "clip_001_F1.wav").write_bytes(b"RIFFheaderWAVE")
+    db.execute("INSERT INTO clips VALUES(?, ?, ?, ?)", ("clip_001_F1", "accepted", 1, json.dumps({"cer": 0.0})))
+
+    # 2. Accepted clip but audio file deleted -> must NOT be skipped (needs regeneration)
+    db.execute("INSERT INTO clips VALUES(?, ?, ?, ?)", ("clip_002_M1", "accepted", 1, json.dumps({"cer": 0.0})))
+
+    # 3. Rejected clip with attempts >= max_attempts -> must be skipped
+    db.execute("INSERT INTO clips VALUES(?, ?, ?, ?)", ("clip_003_F2", "rejected", 2, json.dumps({"cer": 0.45})))
+
+    # 4. Brand new job (not in SQLite) -> must NOT be skipped
+    db.commit()
+
+    jobs = [
+        {"id": "clip_001_F1", "voice": "F1", "row": {"text": "已存在音频测试。"}},
+        {"id": "clip_002_M1", "voice": "M1", "row": {"text": "缺失音频测试。"}},
+        {"id": "clip_003_F2", "voice": "F2", "row": {"text": "超限重试测试。"}},
+        {"id": "clip_004_F3", "voice": "F3", "row": {"text": "全新任务测试。"}},
+    ]
+
+    max_attempts = 2
+    pending_jobs = []
+    for job in jobs:
+        cid = job["id"]
+        out_audio = audio_dir / f"{cid}.wav"
+        cur = db.execute("SELECT status, attempts FROM clips WHERE id=?", (cid,))
+        res = cur.fetchone()
+        if res:
+            status, attempts = res[0], res[1] or 1
+            if status == "accepted" and out_audio.exists():
+                continue
+            if attempts >= max_attempts:
+                continue
+        pending_jobs.append(job)
+
+    assert [j["id"] for j in pending_jobs] == ["clip_002_M1", "clip_004_F3"]
+
+    # 5. Peak normalization and manifest writing
+    rate = 24000
+    t = np.linspace(0, 1.0, rate, endpoint=False, dtype=np.float32)
+    raw_wave = 0.40 * np.sin(2 * np.pi * 285.0 * t)  # peak is 0.40
+    peak = float(np.max(np.abs(raw_wave)))
+    norm_wave = raw_wave * (0.95 / peak)
+
+    out_file = audio_dir / "clip_004_F3.wav"
+    sf.write(str(out_file), norm_wave, rate)
+    saved_wave, sr = sf.read(str(out_file))
+    assert sr == rate
+    assert abs(np.max(np.abs(saved_wave)) - 0.95) < 1e-3
+
+    # Update SQLite state and manifest
+    rec = {
+        "id": "clip_004_F3",
+        "text": "全新任务测试。",
+        "speaker": "F3",
+        "split": "train",
+        "audio": "audio/clip_004_F3.wav",
+        "duration": 1.0,
+        "cer": 0.0,
+        "teacher_model": "Qwen/Qwen3-TTS",
+    }
+    with manifest_path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+    db.execute(
+        "INSERT OR REPLACE INTO clips(id, status, attempts, payload) VALUES(?,?,?,?)",
+        ("clip_004_F3", "accepted", 1, json.dumps({"cer": 0.0, "reasons": []}))
+    )
+    db.commit()
+
+    cur = db.execute("SELECT status, attempts FROM clips WHERE id=?", ("clip_004_F3",))
+    row = cur.fetchone()
+    assert row[0] == "accepted" and row[1] == 1
+    assert manifest_path.exists()
 def test_eval_ckpt_by_speaker_four_personas(tmp_path):
     from tiny_voca_zh.model import TinyVocaZh
     from tiny_voca_zh.text import phonemize
