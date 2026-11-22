@@ -185,15 +185,22 @@ def test_corpus_generation_phoneme_coverage():
 
 def test_persona_sample_dialogue_phonemization():
     from tiny_voca_zh.text import UNK
-    # Mature female / 御姐 (F2) representative sentence
-    p_f2 = phonemize("职场如战场，决策需要理智与远见。无论面对多大压力，保持沉稳才是取胜之道。")
-    assert UNK not in p_f2.tokens
-    assert p_f2.tokens[0] == BOS and p_f2.tokens[-1] == EOS
-    assert all(0 <= s <= 5 for s in p_f2.stress)
 
-    # Young girl / 少女 (F3) representative sentence
-    p_f3 = phonemize("今天天气真好呀，阳光明媚，微风轻拂，我们一起去公园散步吧！")
-    assert UNK not in p_f3.tokens
-    assert p_f3.tokens[0] == BOS and p_f3.tokens[-1] == EOS
+    dialogues = {
+        "F1": "你好，欢迎使用汉语超轻量级语音合成系统。",
+        "M1": "早上好！请问今天下午两点半的跨国视频会议准备得怎么样了？",
+        "F2": "职场如战场，决策需要理智与远见。无论面对多大压力，保持沉稳才是取胜之道。",
+        "F3": "今天天气真好呀，阳光明媚，微风轻拂，我们一起去公园散步吧！",
+    }
+
+    for voice, text in dialogues.items():
+        p = phonemize(text)
+        assert UNK not in p.tokens, f"Expected no UNK tokens for voice {voice}"
+        assert p.tokens[0] == BOS and p.tokens[-1] == EOS
+        assert len(p.ids) == len(p.tokens)
+        assert len(p.stress) == len(p.tokens)
+        assert all(0 <= s <= 5 for s in p.stress)
+
+    # Particle tone reduction check on F3
+    p_f3 = phonemize(dialogues["F3"])
     assert 5 in p_f3.stress  # Particles like "呀" and "吧" must reduce to neutral tone (5)
-    assert all(0 <= s <= 5 for s in p_f3.stress)
