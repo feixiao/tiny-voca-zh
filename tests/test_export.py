@@ -890,3 +890,39 @@ def test_cross_platform_bundle_metadata_and_frontend_fingerprint_synchronization
             assert abs(profiles[v]["pitch_shift"] - canon["pitch_shift"]) < 1e-4
             assert abs(profiles[v]["pitch_range"] - canon["pitch_range"]) < 1e-4
             assert abs(profiles[v]["timbre_tilt"] - canon["timbre_tilt"]) < 1e-4
+def test_onnx_export_dsp_kernels_and_example_inputs():
+    from tiny_voca_zh.export import (
+        _cepstrum_matrices, _analysis_kernels, _synthesis_kernel, example_inputs, INPUTS, OUTPUTS
+    )
+
+    # 1. INPUTS and OUTPUTS invariants
+    assert INPUTS == ("tokens", "stress", "voice", "speed", "pitch_shift", "pitch_range")
+    assert OUTPUTS == ("audio", "durations")
+
+    # 2. example_inputs shapes and dtypes
+    tokens, stress, voice, speed, pitch_shift, pitch_range = example_inputs(length=20)
+    assert tokens.shape == (1, 20) and tokens.dtype == torch.int64
+    assert stress.shape == (1, 20) and stress.dtype == torch.int64
+    assert voice.shape == (1,) and voice.dtype == torch.int64
+    assert speed.shape == (1,) and speed.dtype == torch.float32 and speed.item() == 1.0
+    assert pitch_shift.shape == (1,) and pitch_shift.dtype == torch.float32 and pitch_shift.item() == 0.0
+    assert pitch_range.shape == (1,) and pitch_range.dtype == torch.float32 and pitch_range.item() == 1.0
+
+    # 3. _cepstrum_matrices DC property and frequency dimensions
+    fft = 512
+    positions = list(range(40))
+    real, imag = _cepstrum_matrices(positions, fft)
+    assert real.shape == (40, fft // 2 + 1)
+    assert imag.shape == (40, fft // 2 + 1)
+    assert torch.allclose(real[0], torch.ones(fft // 2 + 1))
+    assert torch.allclose(imag[0], torch.zeros(fft // 2 + 1))
+
+    # 4. _analysis_kernels and _synthesis_kernel dimensions
+    window = torch.hann_window(fft)
+    a_real, a_imag = _analysis_kernels(window)
+    assert a_real.shape == (fft // 2 + 1, 1, fft)
+    assert a_imag.shape == (fft // 2 + 1, 1, fft)
+
+    s_kernel = _synthesis_kernel(window)
+    assert s_kernel.shape == (2 * (fft // 2 + 1), 1, fft)
+    assert torch.isfinite(s_kernel).all()
