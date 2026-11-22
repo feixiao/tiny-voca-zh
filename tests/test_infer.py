@@ -86,24 +86,31 @@ def test_resolve_speaker_and_restrictions():
     assert _resolve_speaker(model, "f1") == 0
     assert _resolve_speaker(model, "female") == 0
     assert _resolve_speaker(model, "FEMALE") == 0
+    assert _resolve_speaker(model, "标准女声") == 0
+    assert _resolve_speaker(model, "女声") == 0
 
     assert _resolve_speaker(model, "M1") == 1
     assert _resolve_speaker(model, "m1") == 1
     assert _resolve_speaker(model, "male") == 1
     assert _resolve_speaker(model, "MALE") == 1
+    assert _resolve_speaker(model, "标准男声") == 1
+    assert _resolve_speaker(model, "男声") == 1
 
     # F2 (御姐音) and F3 (少女音) are supported
     assert _resolve_speaker(model, "F2") == 0
     assert _resolve_speaker(model, "yujie") == 0
+    assert _resolve_speaker(model, "御姐") == 0
+    assert _resolve_speaker(model, "御姐音") == 0
     assert _resolve_speaker(model, "F3") == 0
     assert _resolve_speaker(model, "shaonv") == 0
+    assert _resolve_speaker(model, "少女") == 0
+    assert _resolve_speaker(model, "少女音") == 0
 
     with pytest.raises(ValueError, match="not yet available"):
         _resolve_speaker(model, "M2")
 
     with pytest.raises(ValueError, match="Unknown voice"):
         _resolve_speaker(model, "UNKNOWN_VOICE")
-
 
 def test_infer_cli_main(tmp_path, monkeypatch):
     from tiny_voca_zh.infer import main

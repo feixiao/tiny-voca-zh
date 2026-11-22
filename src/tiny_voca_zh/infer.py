@@ -58,11 +58,12 @@ VOICE_PROFILES = {
 }
 
 VOICE_ALIASES = {
-    "F1": "F1", "FEMALE": "F1", "F": "F1", "SERENA": "F1",
-    "M1": "M1", "MALE": "M1", "M": "M1", "UNCLE_FU": "M1",
+    "F1": "F1", "FEMALE": "F1", "F": "F1", "SERENA": "F1", "标准女声": "F1", "女声": "F1",
+    "M1": "M1", "MALE": "M1", "M": "M1", "UNCLE_FU": "M1", "标准男声": "M1", "男声": "M1",
     "F2": "F2", "YUJIE": "F2", "VIVIAN": "F2", "ELENA": "F2", "御姐": "F2", "御姐音": "F2",
     "F3": "F3", "SHAONV": "F3", "MIA": "F3", "ANNA": "F3", "少女": "F3", "少女音": "F3",
 }
+
 def load_model(path=None, device="cpu", check_frontend=False):
     """Load a trained tiny-voca-zh checkpoint."""
     if path is None:

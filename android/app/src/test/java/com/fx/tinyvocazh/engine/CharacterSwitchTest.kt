@@ -79,4 +79,48 @@ class CharacterSwitchTest {
         onVoiceChange("F3")
         assertEquals("F3", ui.voice)
     }
+
+    @Test
+    fun resolveVoiceProfilesAndAliases() {
+        // F1 (Standard female)
+        val f1 = TtsEngine.resolveVoice("F1")
+        assertEquals(0, f1.voiceIdx)
+        assertEquals(-0.0265f, f1.pitchShift, 1e-4f)
+        assertEquals(1.0f, f1.speedScale, 1e-4f)
+        assertEquals(1.0f, f1.pitchRange, 1e-4f)
+
+        val femaleAlias = TtsEngine.resolveVoice("标准女声")
+        assertEquals(f1, femaleAlias)
+
+        // M1 (Standard male)
+        val m1 = TtsEngine.resolveVoice("M1")
+        assertEquals(1, m1.voiceIdx)
+        assertEquals(0.0710f, m1.pitchShift, 1e-4f)
+        val maleAlias = TtsEngine.resolveVoice("标准男声")
+        assertEquals(m1, maleAlias)
+
+        // F2 (Mature female / 御姐音)
+        val f2 = TtsEngine.resolveVoice("F2")
+        assertEquals(0, f2.voiceIdx)
+        assertEquals(0.985f, f2.speedScale, 1e-4f)
+        assertEquals(-0.3036f, f2.pitchShift, 1e-4f)
+        assertEquals(0.95f, f2.pitchRange, 1e-4f)
+
+        val yujieAlias = TtsEngine.resolveVoice("御姐音")
+        assertEquals(f2, yujieAlias)
+        val vivianAlias = TtsEngine.resolveVoice("vivian")
+        assertEquals(f2, vivianAlias)
+
+        // F3 (Young girl / 少女音)
+        val f3 = TtsEngine.resolveVoice("F3")
+        assertEquals(0, f3.voiceIdx)
+        assertEquals(1.03f, f3.speedScale, 1e-4f)
+        assertEquals(0.1165f, f3.pitchShift, 1e-4f)
+        assertEquals(1.20f, f3.pitchRange, 1e-4f)
+
+        val shaonvAlias = TtsEngine.resolveVoice("少女音")
+        assertEquals(f3, shaonvAlias)
+        val miaAlias = TtsEngine.resolveVoice("mia")
+        assertEquals(f3, miaAlias)
+    }
 }
