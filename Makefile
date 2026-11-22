@@ -79,7 +79,7 @@ install: venv ## 安装开发依赖（含 editable mode、ONNX、Audio 工具库
 
 ##@ 2. 试听与评估 (Inference & Evaluation)
 
-speak: ## 自由语音合成 (可用参数: TEXT="...", VOICE=F1|M1, OUTPUT=out.wav)
+speak: ## 自由语音合成 (可用参数: TEXT="...", VOICE=F1|M1|F2|F3, OUTPUT=out.wav)
 	@echo -e "$(CYAN)[INFER] 使用模型 $(CHECKPOINT) [$(VOICE)] 合成语音...$(RESET)"
 	@$(PYTHON) -m tiny_voca_zh.infer \
 		--checkpoint "$(CHECKPOINT)" \
