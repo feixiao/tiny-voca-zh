@@ -210,3 +210,29 @@ def test_speak_all_available_voices_and_aliases():
         assert wave.ndim == 1 and len(wave) > 0
         assert torch.isfinite(wave).all()
         assert wave.abs().max().item() <= 0.99001
+
+def test_design_voice_candidates_cli(tmp_path, monkeypatch):
+    import json
+    import sys
+    from pathlib import Path
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from scripts.design_voice_candidates import main as design_main
+
+    cand_dir = tmp_path / "candidates"
+    freeze_dir = tmp_path / "references"
+    monkeypatch.setattr("sys.argv", [
+        "design_voice_candidates.py",
+        "--output-dir", str(cand_dir),
+        "--voices", "F2,F3",
+        "--freeze-references", str(freeze_dir),
+    ])
+    design_main()
+
+    meta_file = cand_dir / "candidates.json"
+    assert meta_file.exists()
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    assert meta["total_candidates"] == 12
+    assert (freeze_dir / "yujie_ref.wav").exists()
+    assert (freeze_dir / "shaonv_ref.wav").exists()
