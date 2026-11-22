@@ -31,8 +31,9 @@ DEFAULT_GOLDEN_SENTENCES = [
     {"id": "golden_008", "speaker": "M1", "category": "minimal_pairs_n_l", "text": "蓝蓝的天空下有一头欢快的花斑奶牛正在悠闲地吃青草。"},
     {"id": "golden_009", "speaker": "F1", "category": "technical_ai", "text": "超轻量级语音合成系统可以在现代网页浏览器中以超低延迟实时运行。"},
     {"id": "golden_010", "speaker": "M1", "category": "prose_and_poetry", "text": "海纳百川，有容乃大；壁立千仞，无欲则刚。千里之行，始于足下。"},
+    {"id": "golden_011", "speaker": "F2", "category": "mature_female_yujie", "text": "只要你坚持心中的信念，就没有什么困难能够阻挡你前行的脚步。"},
+    {"id": "golden_012", "speaker": "F3", "category": "young_girl_shaonv", "text": "今天的天气真好呀，阳光明媚，微风轻拂，我们一起去公园散步吧！"},
 ]
-
 
 
 def main():
