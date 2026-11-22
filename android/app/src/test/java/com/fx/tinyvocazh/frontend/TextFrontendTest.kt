@@ -51,6 +51,33 @@ class TextFrontendTest {
     }
 
     @Test
+    fun splitSentencesComplexPunctuationAndWhitespace() {
+        // 1. Semicolon lists and multi-clause statements
+        val semiText = "会议纪要：第一项顺利完成；第二项正在推进；第三项暂缓。"
+        val expSemi = listOf("会议纪要：第一项顺利完成；", "第二项正在推进；", "第三项暂缓。")
+        assertEquals(expSemi, TextFrontend.splitSentences(semiText))
+
+        // 2. Multiple consecutive exclamations and questions
+        val multiPunct = "天哪！！！真的吗？？？太不可思议了。"
+        val expMulti = listOf("天哪！！！", "真的吗？？？", "太不可思议了。")
+        assertEquals(expMulti, TextFrontend.splitSentences(multiPunct))
+
+        // 3. Newline separation
+        val multiline = "第一行文本。\n第二行文本！\n第三行文本？"
+        val expLines = listOf("第一行文本。", "第二行文本！", "第三行文本？")
+        assertEquals(expLines, TextFrontend.splitSentences(multiline))
+
+        // 4. Quotation mark wrapping at end of clause
+        val quotes = "《原则》中写道：“实事求是。”大家都很赞同。"
+        val expQuotes = listOf("《原则》中写道：“实事求是。”", "大家都很赞同。")
+        assertEquals(expQuotes, TextFrontend.splitSentences(quotes))
+
+        // 5. Blank or whitespace-only returns empty list
+        assertEquals(emptyList<String>(), TextFrontend.splitSentences("   \n\t  "))
+        assertEquals(emptyList<String>(), TextFrontend.splitSentences(""))
+    }
+
+    @Test
     fun phonemizeMatchesWebWorker() {
         val sym = symbolToId()
         val d = dict()
