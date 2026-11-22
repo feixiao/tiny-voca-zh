@@ -430,6 +430,47 @@ def test_model_speed_and_pitch():
     low_ratio_y = (fft_y[0, :mid].abs().sum() / fft_y[0].abs().sum().clamp_min(1e-6)).item()
     low_ratio_s = (fft_s[0, :mid].abs().sum() / fft_s[0].abs().sum().clamp_min(1e-6)).item()
     assert low_ratio_y > low_ratio_s
+def test_persona_speed_and_pitch_monotonicity():
+    from tiny_voca_zh.infer import DEFAULT_WEIGHTS, load_model, speak
+
+    cfg = Config()
+    if DEFAULT_WEIGHTS.exists():
+        model = load_model(DEFAULT_WEIGHTS, "cpu")
+    else:
+        model = TinyVocaZh(cfg).eval()
+        model.duration.out.bias.data[0] = 2.0
+
+    text = "多发音人语速与音高单调性验证。"
+    for voice in ("F1", "M1", "F2", "F3"):
+        w_fast, _, _ = speak(model, text, voice=voice, speed=1.4)
+        w_norm, _, _ = speak(model, text, voice=voice, speed=1.0)
+        w_slow, _, _ = speak(model, text, voice=voice, speed=0.7)
+
+        assert torch.isfinite(w_fast).all()
+        assert torch.isfinite(w_norm).all()
+        assert torch.isfinite(w_slow).all()
+        assert len(w_fast) < len(w_norm) < len(w_slow), f"Speed monotonicity violated for {voice}"
+
+    if DEFAULT_WEIGHTS.exists():
+        f0_mid_map = {}
+        for voice in ("F1", "M1", "F2", "F3"):
+            _, _, d_low = speak(model, text, voice=voice, pitch_shift=-0.2)
+            _, _, d_mid = speak(model, text, voice=voice, pitch_shift=0.0)
+            _, _, d_high = speak(model, text, voice=voice, pitch_shift=0.2)
+
+            f0_low = float(torch.median(model.frequency(d_low["pitch"])))
+            f0_mid = float(torch.median(model.frequency(d_mid["pitch"])))
+            f0_high = float(torch.median(model.frequency(d_high["pitch"])))
+
+            assert f0_low < f0_mid < f0_high, f"Pitch shift monotonicity violated for {voice}"
+            f0_mid_map[voice] = f0_mid
+
+        # Verify distinct persona pitch hierarchy:
+        # F2 (御姐, ~188 Hz) is lowest, F3 (少女, ~286 Hz) is highest
+        assert f0_mid_map["F2"] < f0_mid_map["M1"]
+        assert f0_mid_map["F2"] < f0_mid_map["F1"]
+        assert f0_mid_map["F3"] > f0_mid_map["F1"]
+        assert f0_mid_map["F3"] > f0_mid_map["F2"] * 1.35
 def test_legacy_warm_start_seeds_changed_embeddings_and_vocoder():
     symbols = ["<pad>", "<bos>", "<eos>", "<sp>", "<unk>", ",", ".", "?", "!", ";", ":", '"', "'", "(", ")", "—", "…"]
     symbols.extend(sorted({ipa for source in LEGACY_IPA_SOURCES.values() for ipa in source}))
