@@ -1288,3 +1288,118 @@ def test_cer_levenshtein_algebraic_properties_and_normalization():
     # 5. normalize_for_cer stripping behavior
     assert normalize_for_cer("【重要通知】：100%完成！") == "重要通知百分之一百完成"
     assert normalize_for_cer("   \t\n  ") == ""
+
+
+def test_verify_training_gate_provenance_and_leakage_detection(tmp_path):
+    import sys
+    import types
+    from tiny_voca_zh.config import Config
+    from tiny_voca_zh.text import frontend_fingerprint, phonemize
+
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from scripts.verify_training import cmd_provenance
+
+    cfg = Config()
+    feat_dir = tmp_path / "features"
+    feat_dir.mkdir()
+    ann_dir = tmp_path / "annotations"
+    ann_dir.mkdir()
+
+    # Create dummy .pt feature files
+    for idx, spk in enumerate(["F1", "F2"]):
+        pt_file = feat_dir / f"s{idx}.pt"
+        torch.save({
+            "wave": torch.zeros(10 * cfg.hop),
+            "mel": torch.zeros(10, cfg.n_mels),
+            "prosody": torch.zeros(10, 3),
+        }, pt_file)
+
+    # Manifest rows
+    man_file = tmp_path / "manifest.jsonl"
+    man_file.write_text(
+        json.dumps({"id": "zh_001_F1", "text": "你好世界。"}) + "\n"
+        + json.dumps({"id": "zh_002_F2", "text": "明天见。"}) + "\n",
+        encoding="utf-8"
+    )
+
+    # Features JSONL
+    (feat_dir / "features.jsonl").write_text(
+        json.dumps({"id": "zh_001_F1", "path": "s0.pt", "acoustic": cfg.acoustic_fingerprint}) + "\n"
+        + json.dumps({"id": "zh_002_F2", "path": "s1.pt", "acoustic": cfg.acoustic_fingerprint}) + "\n",
+        encoding="utf-8"
+    )
+
+    p1 = phonemize("你好世界。")
+    p2 = phonemize("明天见。")
+
+    # Case 1: Overlap leakage detection (same base sentence ID in train and validation)
+    (ann_dir / "train.jsonl").write_text(
+        json.dumps({
+            "id": "zh_001_F1",
+            "frames": 10,
+            "tokens": list(p1.ids),
+            "frontend": frontend_fingerprint(),
+            "acoustic": cfg.acoustic_fingerprint,
+            "path": "s0.pt",
+        }) + "\n",
+        encoding="utf-8"
+    )
+    (ann_dir / "validation.jsonl").write_text(
+        json.dumps({
+            "id": "zh_001_F2",  # Leaks same base sentence zh_001!
+            "frames": 10,
+            "tokens": list(p1.ids),
+            "frontend": frontend_fingerprint(),
+            "acoustic": cfg.acoustic_fingerprint,
+            "path": "s1.pt",
+        }) + "\n",
+        encoding="utf-8"
+    )
+    (ann_dir / "test.jsonl").write_text("", encoding="utf-8")
+    (ann_dir / "train.rejected.jsonl").write_text("", encoding="utf-8")
+    (ann_dir / "validation.rejected.jsonl").write_text("", encoding="utf-8")
+    (ann_dir / "test.rejected.jsonl").write_text("", encoding="utf-8")
+
+    rep_leak = tmp_path / "report_leak.json"
+    args_leak = types.SimpleNamespace(
+        manifest=man_file,
+        features=feat_dir,
+        annotations=ann_dir,
+        min_val=1,
+        output=rep_leak,
+    )
+    ret_leak = cmd_provenance(args_leak)
+    assert ret_leak == 1
+    res_leak = json.loads(rep_leak.read_text(encoding="utf-8"))
+    assert res_leak["passed"] is False
+    assert "train_vs_validation" in res_leak["checks"]["split_text_overlaps"]
+
+    # Case 2: Clean disjoint splits pass Gate G1
+    (ann_dir / "validation.jsonl").write_text(
+        json.dumps({
+            "id": "zh_002_F2",  # Distinct sentence zh_002
+            "frames": 10,
+            "tokens": list(p2.ids),
+            "frontend": frontend_fingerprint(),
+            "acoustic": cfg.acoustic_fingerprint,
+            "path": "s1.pt",
+        }) + "\n",
+        encoding="utf-8"
+    )
+    rep_clean = tmp_path / "report_clean.json"
+    args_clean = types.SimpleNamespace(
+        manifest=man_file,
+        features=feat_dir,
+        annotations=ann_dir,
+        min_val=1,
+        output=rep_clean,
+    )
+    ret_clean = cmd_provenance(args_clean)
+    assert ret_clean == 0
+    res_clean = json.loads(rep_clean.read_text(encoding="utf-8"))
+    assert res_clean["passed"] is True
+    assert res_clean["checks"]["split_text_overlaps"] == {}
+    assert res_clean["checks"]["missing_in_features"] == 0
+    assert res_clean["checks"]["token_mismatches"] == 0
