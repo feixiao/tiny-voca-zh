@@ -19,6 +19,7 @@ OUTPUT_DIR=""
 NAME="qwen_1.7b_v3"
 CORPUS_PATH=""
 BATCH_SIZE=8
+VOICES="${VOICES:-F1,M1}"
 while [[ $# -gt 0 ]]; do
   case $1 in
     --count)
@@ -51,6 +52,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --batch-size)
       BATCH_SIZE="$2"
+      shift 2
+      ;;
+    --voices)
+      VOICES="$2"
       shift 2
       ;;
     *)
