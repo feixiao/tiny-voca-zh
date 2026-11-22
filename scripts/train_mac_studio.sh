@@ -117,17 +117,19 @@ fi
 MANIFEST_FILE="$DATASET_DIR/manifest.jsonl"
 if [ ! -f "$MANIFEST_FILE" ]; then
     echo ""
-    echo "[Stage 2/5] Synthesizing 24kHz speech with Qwen-TTS teacher model..."
-    echo "This synthesizes standard Chinese female (ZH_F1) and male (ZH_M1) voices."
+    VOICES="${VOICES:-F1,M1}"
+    echo "[Stage 2/5] Synthesizing 24kHz speech ($VOICES) with Qwen-TTS teacher model..."
     $PYTHON scripts/generate_audio_qwen.py \
         --scripts "$SCRIPTS_FILE" \
         --root "$DATASET_DIR" \
         --batch-size "$BATCH_SIZE" \
         --device "mps" \
         --cer-threshold 0.05 \
+        --voices "$VOICES" \
         --speaker-f1 "serena" \
-        --speaker-m1 "uncle_fu"
-    echo "[Stage 2/5] Audio generation complete -> $MANIFEST_FILE"
+        --speaker-m1 "uncle_fu" \
+        --speaker-f2 "vivian" \
+        --speaker-f3 "mia"
 else
     echo "[Stage 2/5] Found existing dataset -> $MANIFEST_FILE"
 fi
