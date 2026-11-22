@@ -110,8 +110,14 @@ def main():
 
                 # Pitch F0 calculation
                 prosody = details.get("prosody")
-                if prosody is not None:
+                pitch_tensor = details.get("pitch")
+                if pitch_tensor is not None:
+                    f0_curve = model.frequency(pitch_tensor)
+                elif prosody is not None:
                     f0_curve = model.frequency(prosody[..., 0])
+                else:
+                    f0_curve = None
+                if f0_curve is not None and prosody is not None:
                     voiced_mask = prosody[..., 1] > 0
                     voiced_f0 = f0_curve[voiced_mask]
                     if voiced_f0.numel() > 0:

@@ -450,5 +450,6 @@ class TinyVocaZh(nn.Module):
         return wave, frame_lengths * self.config.hop, {
             "durations": durations,
             "prosody": prosody,
+            "pitch": pitch,
             "frame_mask": frame_mask
         }
