@@ -527,3 +527,60 @@ def test_onnx_dynamic_sequence_lengths_and_audio_conservation(tmp_path):
         expected_samples = int(durations.sum()) * cfg.hop
         assert audio.shape[1] == expected_samples, f"Sample length mismatch for {spk}: got {audio.shape[1]}, expected {expected_samples}"
         assert np.abs(audio).max() > 0.01
+def test_export_kernels_mathematical_properties_and_example_inputs(tmp_path):
+    from tiny_voca_zh.export import (
+        _cepstrum_matrices, _analysis_kernels, _synthesis_kernel,
+        example_inputs, metadata
+    )
+
+    fft = 1024
+    bins = fft // 2 + 1
+    positions = [0, 1, 2, 5, 10, 25]
+
+    # 1. Cepstrum matrix mathematical invariants
+    re, im = _cepstrum_matrices(positions, fft)
+    assert re.shape == (len(positions), bins)
+    assert im.shape == (len(positions), bins)
+
+    # Position 0 is delta[n]: FFT(delta[n]) is identically 1.0 real, 0.0 imag across all bins
+    assert torch.allclose(re[0], torch.ones(bins))
+    assert torch.allclose(im[0], torch.zeros(bins))
+
+    # Unit magnitude on unit circle: real^2 + imag^2 == 1.0 for every position and frequency
+    mag_sq = re**2 + im**2
+    assert torch.allclose(mag_sq, torch.ones_like(mag_sq), atol=1e-5)
+
+    # 2. Analysis and synthesis kernel shapes
+    window = torch.hann_window(fft)
+    a_re, a_im = _analysis_kernels(window)
+    s_kernel = _synthesis_kernel(window)
+    assert a_re.shape == (bins, 1, fft)
+    assert a_im.shape == (bins, 1, fft)
+    assert s_kernel.shape == (2 * bins, 1, fft)
+
+    # 3. example_inputs structure and types
+    ex = example_inputs(length=32)
+    assert len(ex) == 6
+    tokens, stress, voice, speed, pitch_shift, pitch_range = ex
+    assert tokens.shape == (1, 32) and tokens.dtype == torch.int64
+    assert stress.shape == (1, 32) and stress.dtype == torch.int64
+    assert voice.shape == (1,) and voice.dtype == torch.int64 and voice.item() == 0
+    assert speed.shape == (1,) and speed.dtype == torch.float32 and speed.item() == 1.0
+    assert pitch_shift.shape == (1,) and pitch_shift.dtype == torch.float32 and pitch_shift.item() == 0.0
+    assert pitch_range.shape == (1,) and pitch_range.dtype == torch.float32 and pitch_range.item() == 1.0
+
+    # 4. metadata structure and checkpoint step reading
+    model = TinyVocaZh(Config()).eval()
+    meta_default = metadata(model)
+    assert meta_default["sample_rate"] == 24000
+    assert meta_default["hop"] == 256
+    assert meta_default["inputs"] == ["tokens", "stress", "voice", "speed", "pitch_shift", "pitch_range"]
+    assert meta_default["outputs"] == ["audio", "durations"]
+    assert meta_default["available_voices"] == ["F1", "M1", "F2", "F3"]
+    assert meta_default["step"] == 104737
+
+    # Custom checkpoint step extraction
+    custom_ckpt = tmp_path / "custom_checkpoint.pt"
+    torch.save({"step": 98765, "model": model.state_dict()}, custom_ckpt)
+    meta_custom = metadata(model, custom_ckpt)
+    assert meta_custom["step"] == 98765

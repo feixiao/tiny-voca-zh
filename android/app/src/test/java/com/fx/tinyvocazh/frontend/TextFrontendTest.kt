@@ -183,4 +183,36 @@ class TextFrontendTest {
         val pKanKan = TextFrontend.phonemize("看看", d, sym)
         assertArrayEquals(intArrayOf(0, 4, 4, 5, 5, 0), pKanKan.stress)
     }
+    @Test
+    fun phonemizeTokenLengthsAndNumberNormalizationEdgeCases() {
+        val sym = symbolToId()
+        val d = dict()
+
+        // 1. Invariant: ids and stress arrays have identical length and bracketed by bos/eos
+        val sampleTexts = listOf("你好！", "15:45", "80%", "￥50", "三点一四")
+        for (st in sampleTexts) {
+            val p = TextFrontend.phonemize(st, d, sym)
+            assertEquals("ids and stress must have matching size for '$st'", p.ids.size, p.stress.size)
+            assertEquals("Must start with bos (1)", 1, p.ids.first())
+            assertEquals("Must end with eos (2)", 2, p.ids.last())
+            assertEquals("Bos stress must be 0", 0, p.stress.first())
+            assertEquals("Eos stress must be 0", 0, p.stress.last())
+        }
+
+        // 2. Empty text produces minimal bos/eos pair
+        val pEmpty = TextFrontend.phonemize("", d, sym)
+        assertEquals(2, pEmpty.ids.size)
+        assertEquals(1, pEmpty.ids[0])
+        assertEquals(2, pEmpty.ids[1])
+        assertArrayEquals(intArrayOf(0, 0), pEmpty.stress)
+
+        // 3. Extended number normalization cases
+        assertEquals("五十元", TextFrontend.normalizeNumbers("￥50"))
+        assertEquals("九点四十五分", TextFrontend.normalizeNumbers("9:45"))
+        assertEquals("二十五点五", TextFrontend.normalizeNumbers("25.5"))
+        assertEquals("零点零零一", TextFrontend.normalizeNumbers("0.001"))
+        assertEquals("十", TextFrontend.numToChinese(10L))
+        assertEquals("十四", TextFrontend.numToChinese(14L))
+        assertEquals("一百一十", TextFrontend.numToChinese(110L))
+    }
 }
