@@ -17,7 +17,7 @@ DATA_DIR="$WORKSPACE_ROOT/data"
 CORPUS="$DATA_DIR/corpus_zh_16k.jsonl"
 SYNTH_DIR="$DATA_DIR/qwen_synthetic_dataset"
 FEAT_DIR="$DATA_DIR/features"
-ANNOTATIONS_DIR="$DATA_DIR/annotations"
+VOICES="${VOICES:-F1,M1}"
 
 mkdir -p "$DATA_DIR"
 
@@ -40,8 +40,7 @@ else
 fi
 
 # Stage 2: Qwen3-TTS 1.7B generation with ASR screening
-echo ""
-echo "[Stage 2/4] Synthesizing teacher audio (F1/M1) with Qwen3-TTS on MPS..."
+echo "[Stage 2/4] Synthesizing teacher audio ($VOICES) with Qwen3-TTS on MPS..."
 $PYTHON scripts/generate_audio_qwen.py \
     --scripts "$CORPUS" \
     --root "$SYNTH_DIR" \
@@ -49,8 +48,11 @@ $PYTHON scripts/generate_audio_qwen.py \
     --batch-size 16 \
     --asr-workers 4 \
     --cer-threshold 0.05 \
+    --voices "$VOICES" \
     --speaker-f1 "serena" \
-    --speaker-m1 "uncle_fu"
+    --speaker-m1 "uncle_fu" \
+    --speaker-f2 "vivian" \
+    --speaker-f3 "mia"
 
 MANIFEST="$SYNTH_DIR/manifest.jsonl"
 echo "[Stage 2/4] Audio synthesis complete -> $MANIFEST ($(wc -l < "$MANIFEST" | tr -d ' ') accepted clips)"
