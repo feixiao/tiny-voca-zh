@@ -122,7 +122,7 @@ python3 -m http.server -d public 8080
 
 - **ONNX Runtime Android** 加载内置的 `model.onnx`（20 MB，assets 内置），在 CPU 上完成合成；
 - 汉语拼音前端（文本归一化 / 分词 / 声调与变调）**从 Web 客户端 1:1 移植为 Kotlin**，与浏览器 Demo 逐字一致，并经单元测试对照 Web 端参考输出验证；
-- Jetpack Compose 界面与 Web 页面同款：示例文本、F1/M1 发音人、0.7–1.4× 语速、实时状态、播放/重播与 RTF 统计；
+- Jetpack Compose 界面与 Web 页面同款：示例文本、F1/M1/F2/F3 发音人（标准女声/标准男声/御姐音/少女音）、0.7–1.4× 语速、实时状态、播放/重播与 RTF 统计；
 - 24 kHz 单声道音频经 `AudioTrack` 流式播放（边合成边播）。
 
 ### 构建
