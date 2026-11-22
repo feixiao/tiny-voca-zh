@@ -94,3 +94,17 @@ def test_resolve_speaker_and_restrictions():
 
     with pytest.raises(ValueError, match="Unknown voice"):
         _resolve_speaker(model, "UNKNOWN_VOICE")
+
+
+def test_infer_cli_main(tmp_path, monkeypatch):
+    from tiny_voca_zh.infer import main
+    out_f2 = tmp_path / "f2.wav"
+    out_f3 = tmp_path / "f3.wav"
+
+    monkeypatch.setattr("sys.argv", ["tiny-voca-zh-speak", "--text", "测试御姐语音。", "--voice", "F2", "--output", str(out_f2)])
+    main()
+    assert out_f2.exists() and out_f2.stat().st_size > 1000
+
+    monkeypatch.setattr("sys.argv", ["tiny-voca-zh-speak", "--text", "测试少女语音。", "--voice", "F3", "--output", str(out_f3)])
+    main()
+    assert out_f3.exists() and out_f3.stat().st_size > 1000
