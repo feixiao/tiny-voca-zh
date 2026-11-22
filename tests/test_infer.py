@@ -124,3 +124,15 @@ def test_infer_cli_main(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.argv", ["tiny-voca-zh-speak", "--text", "测试少女语音。", "--voice", "F3", "--output", str(out_f3)])
     main()
     assert out_f3.exists() and out_f3.stat().st_size > 1000
+
+def test_generate_audio_cli(tmp_path, monkeypatch):
+    import sys
+    from pathlib import Path
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from scripts.generate_audio import main as gen_main
+    out_wav = tmp_path / "gen_yujie.wav"
+    monkeypatch.setattr("sys.argv", ["generate_audio.py", "--text", "生成御姐音频测试。", "--voice", "御姐音", "--output", str(out_wav)])
+    gen_main()
+    assert out_wav.exists() and out_wav.stat().st_size > 1000
