@@ -613,3 +613,104 @@ def test_eval_ckpt_by_speaker_four_personas(tmp_path):
         assert "duration_length_error" in spk_metrics
         assert "pitch_error_semitones" in spk_metrics
         assert "voicing_accuracy" in spk_metrics
+def test_cmd_overfit_report_four_speakers(tmp_path, monkeypatch):
+    import argparse
+    import sys
+    from pathlib import Path
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from tiny_voca_zh.model import TinyVocaZh
+    from tiny_voca_zh.text import phonemize
+    import scripts.verify_training as vt_module
+    from scripts.verify_training import cmd_overfit_report
+    cfg = Config(speakers=("F1", "M1", "F2", "F3"))
+    model = TinyVocaZh(cfg)
+    ckpt_path = tmp_path / "model.pt"
+    torch.save({"config": cfg.to_dict(), "model": model.state_dict(), "step": 100}, ckpt_path)
+
+    feat_dir = tmp_path / "features"
+    feat_dir.mkdir(parents=True)
+    manifest_file = tmp_path / "train_manifest.jsonl"
+    train_log_file = tmp_path / "train_log.jsonl"
+    report_file = tmp_path / "overfit_report.json"
+
+    train_log_file.write_text(
+        json.dumps({"mel": 1.20, "duration_length_error": 0.15}) + "\n" +
+        json.dumps({"mel": 0.50, "duration_length_error": 0.02}) + "\n",
+        encoding="utf-8"
+    )
+
+    speakers = ["F1", "M1", "F2", "F3"]
+    rows = []
+    p = phonemize("你好，测试四个发音人过拟合评估。")
+    durations = [2] * len(p.ids)
+    frames = sum(durations)
+    for spk in speakers:
+        cid = f"overfit_{spk}"
+
+        mel = torch.randn(frames, cfg.n_mels)
+        prosody = torch.zeros(frames, 3)
+        prosody[:, 1] = 1.0
+        wave = torch.randn(frames * cfg.hop)
+        torch.save({"mel": mel, "prosody": prosody, "wave": wave}, feat_dir / f"{cid}.pt")
+
+        rows.append({
+            "id": cid,
+            "path": f"{cid}.pt",
+            "speaker": spk,
+            "text": "你好，测试四个发音人过拟合评估。",
+            "tokens": p.ids,
+            "stress": p.stress,
+            "durations": durations,
+            "frames": frames,
+        })
+
+    with manifest_file.open("w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+    class MockAsrObj:
+        model_name = "mock_asr_unified"
+
+    class MockAsrRes:
+        def __init__(self, text):
+            self.text = text
+
+    monkeypatch.setattr(vt_module, "load_asr", lambda backend="auto", device="cpu": MockAsrObj())
+    monkeypatch.setattr(
+        vt_module,
+        "transcribe_asr",
+        lambda asr, wave, sample_rate=24000: MockAsrRes("你好，测试四个发音人过拟合评估。")
+    )
+
+    def mock_predict_durations(self, hidden, mask, tokens, speed=1.0, max_punct_frames=80):
+        b, t = tokens.shape
+        return torch.full((b, t), 2, dtype=torch.long, device=tokens.device)
+
+    monkeypatch.setattr(TinyVocaZh, "predict_durations", mock_predict_durations)
+    args = argparse.Namespace(
+        checkpoint=ckpt_path,
+        manifest=manifest_file,
+        raw_manifest=None,
+        features=feat_dir,
+        asr_backend="mock",
+        teacher_cer=0.05,
+        asr_floor=None,
+        train_log=train_log_file,
+        output=report_file,
+    )
+    ret = cmd_overfit_report(args)
+    assert ret == 0
+    assert report_file.exists()
+    report = json.loads(report_file.read_text(encoding="utf-8"))
+    assert report["gate"] == "G2_overfit"
+    assert report["utterances"] == 4
+    assert report["passed"] is True
+    assert set(report["cer_modes_by_speaker"]["A"].keys()) == {"F1", "M1", "F2", "F3"}
+    assert set(report["cer_modes_by_speaker"]["B"].keys()) == {"F1", "M1", "F2", "F3"}
+    assert set(report["cer_modes_by_speaker"]["C"].keys()) == {"F1", "M1", "F2", "F3"}
+    for spk in ("F1", "M1", "F2", "F3"):
+        assert report["cer_modes_by_speaker"]["A"][spk]["mean"] == 0.0
+        assert report["cer_modes_by_speaker"]["B"][spk]["mean"] == 0.0
+        assert report["cer_modes_by_speaker"]["C"][spk]["mean"] == 0.0

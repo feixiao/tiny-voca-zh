@@ -209,6 +209,8 @@ def test_evaluate_script_cli(tmp_path, monkeypatch):
 
     test_jsonl = tmp_path / "test.jsonl"
     test_jsonl.write_text(
+        json.dumps({"id": "test_f1", "speaker": "F1", "text": "播音女声音质评测。"}) + "\n" +
+        json.dumps({"id": "test_m1", "speaker": "M1", "text": "沉稳男声音质评测。"}) + "\n" +
         json.dumps({"id": "test_f2", "speaker": "F2", "text": "御姐音评测。"}) + "\n" +
         json.dumps({"id": "test_f3", "speaker": "F3", "text": "少女音评测。"}) + "\n",
         encoding="utf-8"
@@ -224,10 +226,17 @@ def test_evaluate_script_cli(tmp_path, monkeypatch):
     report_file = out_dir / "report.json"
     assert report_file.exists()
     report = json.loads(report_file.read_text(encoding="utf-8"))
-    assert report["total_sentences"] == 2
+    assert report["total_sentences"] == 4
+    assert report["total_audio_sec"] > 0
+    assert report["mean_rtf"] > 0
     speakers = [item["speaker"] for item in report["items"]]
-    assert "F2" in speakers and "F3" in speakers
-
+    assert speakers == ["F1", "M1", "F2", "F3"]
+    for item in report["items"]:
+        wav_path = out_dir / item["wav_path"]
+        assert wav_path.exists() and wav_path.stat().st_size > 1000
+        assert item["peak"] <= 0.999
+        assert not item["clipping"]
+        assert item["rtf"] > 0
 def test_golden_test_set_integrity_and_evaluation(tmp_path, monkeypatch):
     import json
     import sys
