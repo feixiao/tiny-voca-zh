@@ -564,3 +564,34 @@ def test_text_normalization_multi_section_and_currency_invariants():
     p = phonemize(norm)
     assert len(p) > 0
     assert p.tokens[0] == "<bos>" and p.tokens[-1] == "<eos>"
+def test_pinyin_zero_initials_and_ascii_umlaut_variants():
+    from tiny_voca_zh.g2p import split_pinyin
+
+    # 1. Zero initial (零声母) syllables
+    assert split_pinyin("ai4") == ("", "ai", 4)
+    assert split_pinyin("ou1") == ("", "ou", 1)
+    assert split_pinyin("an1") == ("", "an", 1)
+    assert split_pinyin("ang2") == ("", "ang", 2)
+    assert split_pinyin("er2") == ("", "er", 2)
+    assert split_pinyin("e2") == ("", "e", 2)
+    assert split_pinyin("a1") == ("", "a", 1)
+
+    # 2. ASCII colon umlauts (u: -> v) and Unicode ü
+    assert split_pinyin("lu:4") == ("l", "v", 4)
+    assert split_pinyin("nu:3") == ("n", "v", 3)
+    assert split_pinyin("lü4") == ("l", "v", 4)
+    assert split_pinyin("nü3") == ("n", "v", 3)
+
+    # 3. Neutral tone representations (trailing 0, 5, or omitted digit)
+    assert split_pinyin("ba0") == ("b", "a", 5)
+    assert split_pinyin("ba5") == ("b", "a", 5)
+    assert split_pinyin("ba") == ("b", "a", 5)
+
+    # 4. Semi-vowel initial vs compound final phonology
+    assert split_pinyin("wei4") == ("w", "ei", 4)
+    assert split_pinyin("dui4") == ("d", "ui", 4)
+    assert split_pinyin("shui3") == ("sh", "ui", 3)
+    assert split_pinyin("wo3") == ("w", "o", 3)
+    assert split_pinyin("yi1") == ("y", "i", 1)
+    assert split_pinyin("yu3") == ("y", "v", 3)
+    assert split_pinyin("yuan2") == ("y", "van", 2)
