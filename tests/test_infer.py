@@ -783,3 +783,45 @@ def test_finished_and_clause_splitting_boundary_invariants():
         assert torch.isfinite(wave).all()
         assert wave.abs().max().item() <= 0.99001
         assert details["durations"].sum().item() * cfg.hop == len(wave)
+def test_infer_limit_peak_and_speaker_resolution_fallbacks():
+    import pytest
+    from tiny_voca_zh.config import Config
+    from tiny_voca_zh.infer import (
+        limit_peak, resolve_voice_profile, _resolve_speaker
+    )
+    from tiny_voca_zh.model import TinyVocaZh
+
+    # 1. limit_peak on empty, zero, unclipped, and clipping audio tensors
+    empty_wave = torch.empty(0)
+    assert limit_peak(empty_wave).numel() == 0
+
+    zero_wave = torch.zeros(100)
+    assert (limit_peak(zero_wave) == 0.0).all()
+
+    sub_peak_wave = torch.tensor([0.2, -0.6, 0.4])
+    assert torch.allclose(limit_peak(sub_peak_wave, peak=0.99), sub_peak_wave)
+
+    clipping_wave = torch.tensor([0.2, -2.5, 1.8])
+    limited = limit_peak(clipping_wave, peak=0.95)
+    assert abs(limited.abs().max().item() - 0.95) < 1e-6
+
+    # 2. _resolve_speaker fallback on 1-speaker model
+    model_1spk = TinyVocaZh(Config(speakers=("F1",))).eval()
+    assert _resolve_speaker(model_1spk, "F1") == 0
+    assert _resolve_speaker(model_1spk, "M1") == 0
+    assert _resolve_speaker(model_1spk, "F2") == 0
+    assert _resolve_speaker(model_1spk, "F3") == 0
+
+    # 4-speaker model: F1, F2, F3 map to slot 0, M1 maps to slot 1
+    model_4spk = TinyVocaZh(Config(speakers=("F1", "M1", "F2", "F3"))).eval()
+    assert _resolve_speaker(model_4spk, "F1") == 0
+    assert _resolve_speaker(model_4spk, "M1") == 1
+    assert _resolve_speaker(model_4spk, "F2") == 0
+    assert _resolve_speaker(model_4spk, "F3") == 0
+
+    # 3. resolve_voice_profile exception messages for reserved and unknown voices
+    with pytest.raises(ValueError, match="not yet available in tiny-voca-zh"):
+        resolve_voice_profile("M2")
+
+    with pytest.raises(ValueError, match="Unknown voice 'UNKNOWN_VOICE_TEST'"):
+        resolve_voice_profile("UNKNOWN_VOICE_TEST")
