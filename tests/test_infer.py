@@ -49,6 +49,10 @@ def test_split_long_clause():
 
     # Single character clause
     assert split_long_clause("好") == ["好"]
+    # Clause with colon
+    c4 = "会议纪要：项目进展良好，下周上线。"
+    res4 = split_long_clause(c4)
+    assert res4 == ["会议纪要：", "项目进展良好，", "下周上线。"]
 
 def test_limit_peak():
     # Wave under 0.99

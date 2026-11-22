@@ -15,7 +15,7 @@ PEAK = 0.99
 
 # Sentence endings for Chinese: 。！？!?；;\n and Western .!?;
 _SENTENCE_SPLIT = re.compile(r'([。！？!?；;\n]+[”’\'"\)）】》]*)')
-_CLAUSE_SPLIT = re.compile(r'([，,、—]+)')
+_CLAUSE_SPLIT = re.compile(r'([，,、—：:]+)')
 _CLOSING_PUNCT = "”’'\")）】》"
 DEFAULT_WEIGHTS = Path(__file__).resolve().parent.parent.parent / "weights" / "tiny-voca-zh.pt"
 PEAK = 0.99
@@ -220,10 +220,13 @@ def speak_text(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_sh
             if len(phones) > model.config.max_tokens - 10:
                 sub_chunks = split_long_clause(sent_finished)
                 for sub in sub_chunks:
-                    p = phonemize(finished(sub))
-                    w, d = _voice(model, p, voice, speed, pitch_shift, seed, pitch_range, timbre_tilt=timbre_tilt)
-                    audio_chunks.append(w)
-                    utterances.append(p)
+                    try:
+                        p = phonemize(finished(sub))
+                        w, d = _voice(model, p, voice, speed, pitch_shift, seed, pitch_range, timbre_tilt=timbre_tilt)
+                        audio_chunks.append(w)
+                        utterances.append(p)
+                    except NothingToPronounce:
+                        continue
             else:
                 w, d = _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range, timbre_tilt=timbre_tilt)
                 audio_chunks.append(w)
