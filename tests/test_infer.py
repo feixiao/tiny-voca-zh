@@ -604,6 +604,36 @@ def test_infer_cli_error_handling_and_fallback_loading(tmp_path, monkeypatch):
     main()
     assert out_nested.exists() and out_nested.stat().st_size > 1000
 
+    # 5. Reserved voice M2 raises descriptive not-yet-available ValueError
+    monkeypatch.setattr("sys.argv", ["tiny-voca-zh-speak", "--voice", "M2"])
+    with pytest.raises(ValueError, match="Voice 'M2' is not yet available in tiny-voca-zh"):
+        main()
+
+    # 6. Valid text-file synthesis with F2 persona and timbre-tilt override
+    txt_file = tmp_path / "valid_prompt.txt"
+    txt_file.write_text("成熟沉稳，明辨笃行；海纳百川，有容乃大。", encoding="utf-8")
+    out_f2 = tmp_path / "f2_tilt.wav"
+    monkeypatch.setattr("sys.argv", [
+        "tiny-voca-zh-speak",
+        "--text-file", str(txt_file),
+        "--voice", "F2",
+        "--timbre-tilt", "0.35",
+        "--output", str(out_f2)
+    ])
+    main()
+    assert out_f2.exists() and out_f2.stat().st_size > 1000
+
+    # 7. Valid text-file synthesis with F3 persona and timbre-tilt override
+    out_f3 = tmp_path / "f3_tilt.wav"
+    monkeypatch.setattr("sys.argv", [
+        "tiny-voca-zh-speak",
+        "--text-file", str(txt_file),
+        "--voice", "F3",
+        "--timbre-tilt", "-0.52",
+        "--output", str(out_f3)
+    ])
+    main()
+    assert out_f3.exists() and out_f3.stat().st_size > 1000
 
 def test_speak_details_pitch_linearity_and_hop_conservation():
     from tiny_voca_zh.infer import speak
