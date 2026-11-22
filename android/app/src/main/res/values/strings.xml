@@ -18,6 +18,8 @@
 
     <string name="voice_f1">女声 (F1)</string>
     <string name="voice_m1">男声 (M1)</string>
+    <string name="voice_f2">御姐 (F2)</string>
+    <string name="voice_f3">少女 (F3)</string>
     <string name="speed_label">语速</string>
 
     <string name="btn_initializing">正在初始化</string>

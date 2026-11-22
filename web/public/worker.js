@@ -312,20 +312,21 @@ onmessage = async (e) => {
     let defaultPitchShift = 0.0;
     let defaultPitchRange = 1.0;
     const v = (voice || "F1").toUpperCase();
-    if (v === "M1" || v === "MALE" || v === "M") {
+    if (v === "M1" || v === "MALE" || v === "M" || v === "UNCLE_FU") {
       voiceIdx = 1;
-      defaultPitchShift = -0.1;
-    } else if (v === "F1" || v === "FEMALE" || v === "F") {
+      defaultPitchShift = 0.0710;
+    } else if (v === "F1" || v === "FEMALE" || v === "F" || v === "SERENA") {
       voiceIdx = 0;
-    } else if (v === "F2" || v === "YUJIE" || v === "VIVIAN" || v === "御姐") {
+      defaultPitchShift = -0.0265;
+    } else if (v === "F2" || v === "YUJIE" || v === "VIVIAN" || v === "ELENA" || v === "御姐" || v === "御姐音") {
       voiceIdx = 0;
       defaultSpeed = 0.985;
-      defaultPitchShift = -0.28;
-      defaultPitchRange = 0.88;
-    } else if (v === "F3" || v === "SHAONV" || v === "MIA" || v === "ANNA" || v === "少女") {
+      defaultPitchShift = -0.3036;
+      defaultPitchRange = 0.95;
+    } else if (v === "F3" || v === "SHAONV" || v === "MIA" || v === "ANNA" || v === "少女" || v === "少女音") {
       voiceIdx = 0;
       defaultSpeed = 1.03;
-      defaultPitchShift = 0.12;
+      defaultPitchShift = 0.1165;
       defaultPitchRange = 1.20;
     } else if (v === "M2") {
       console.warn("Voice M2 is not yet trained in current checkpoint; falling back to M1.");

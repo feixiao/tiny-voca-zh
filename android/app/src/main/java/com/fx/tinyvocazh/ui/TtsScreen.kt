@@ -298,7 +298,12 @@ private fun VoiceSelector(
     ui: UiState,
     onVoiceChange: (String) -> Unit
 ) {
-    val options = listOf("F1" to stringResource(R.string.voice_f1), "M1" to stringResource(R.string.voice_m1))
+    val options = listOf(
+        "F1" to stringResource(R.string.voice_f1),
+        "M1" to stringResource(R.string.voice_m1),
+        "F2" to stringResource(R.string.voice_f2),
+        "F3" to stringResource(R.string.voice_f3)
+    )
     Row(modifier = Modifier.border(1.dp, palette.line, RoundedCornerShape(8.dp))) {
         for ((name, label) in options) {
             val checked = ui.voice == name

@@ -94,8 +94,8 @@ class MainActivity : ComponentActivity() {
         val e = engine ?: return
         val text = ui.text.trim()
         if (text.isEmpty()) return
-        val voiceIdx = e.voiceIndex(ui.voice)
-        val speed = ui.speed
+        val vConfig = e.resolveVoice(ui.voice)
+        val speed = ui.speed * vConfig.speedScale
         val sampleRate = e.sampleRate
         val sentences = TextFrontend.splitSentences(text)
 
@@ -112,10 +112,11 @@ class MainActivity : ComponentActivity() {
             val audioList = ArrayList<FloatArray>(sentences.size)
             var total = 0
             val t0 = System.nanoTime()
-            val defaultPitchShift = if (voiceIdx == 1) -0.1f else 0f
+            val defaultPitchShift = vConfig.pitchShift
+            val defaultPitchRange = vConfig.pitchRange
             for (s in sentences) {
                 if (!coroutineContext.isActive) break
-                val audio = e.synthesizeSentence(s, voiceIdx, speed, defaultPitchShift, 1f) ?: continue
+                val audio = e.synthesizeSentence(s, vConfig.voiceIdx, speed, defaultPitchShift, defaultPitchRange) ?: continue
                 if (!coroutineContext.isActive) break
                 audioList.add(audio)
                 total += audio.size

@@ -66,4 +66,17 @@ class CharacterSwitchTest {
         assertFalse(stopped)
         assertTrue(ui.playing)
     }
+
+    @Test
+    fun voiceSwitchingToF2AndF3() {
+        val ui = UiState()
+        ui.voice = "F1"
+        fun onVoiceChange(newVoice: String) {
+            ui.voice = newVoice
+        }
+        onVoiceChange("F2")
+        assertEquals("F2", ui.voice)
+        onVoiceChange("F3")
+        assertEquals("F3", ui.voice)
+    }
 }

@@ -104,13 +104,26 @@ class TtsEngine(context: Context, private val onProgress: (Float, String) -> Uni
         }
     }
 
-    /** Maps a voice name like the web worker: F1/F2 -> 0, M1/M2 -> 1. */
-    fun voiceIndex(voice: String): Int {
+    data class VoiceConfig(
+        val voiceIdx: Int,
+        val speedScale: Float = 1.0f,
+        val pitchShift: Float = 0.0f,
+        val pitchRange: Float = 1.0f
+    )
+
+    /** Resolves voice profile parameters (speaker slot, speed scale, pitch shift & range). */
+    fun resolveVoice(voice: String): VoiceConfig {
         return when (voice.uppercase()) {
-            "M1", "MALE", "M", "M2" -> 1
-            else -> 0
+            "M1", "MALE", "M", "UNCLE_FU" -> VoiceConfig(voiceIdx = 1, pitchShift = 0.0710f)
+            "F2", "YUJIE", "VIVIAN", "ELENA", "御姐", "御姐音" -> VoiceConfig(voiceIdx = 0, speedScale = 0.985f, pitchShift = -0.3036f, pitchRange = 0.95f)
+            "F3", "SHAONV", "MIA", "ANNA", "少女", "少女音" -> VoiceConfig(voiceIdx = 0, speedScale = 1.03f, pitchShift = 0.1165f, pitchRange = 1.20f)
+            "M2" -> VoiceConfig(voiceIdx = 1)
+            else -> VoiceConfig(voiceIdx = 0, pitchShift = -0.0265f) // F1 standard female
         }
     }
+
+    /** Maps a voice name to speaker slot index: F1/F2/F3 -> 0, M1/M2 -> 1. */
+    fun voiceIndex(voice: String): Int = resolveVoice(voice).voiceIdx
 
     override fun close() {
         session.close()
