@@ -547,7 +547,11 @@ def _pick_diverse_rows(cand: list[dict], count: int) -> list[dict]:
 
 def cmd_make_overfit_subset(args) -> int:
     rows = _read_jsonl(args.train)
-    target_speakers = [s.strip().upper() for s in getattr(args, "speakers", "F1,M1").split(",") if s.strip()]
+    if getattr(args, "speakers", None):
+        target_speakers = [s.strip().upper() for s in args.speakers.split(",") if s.strip()]
+    else:
+        found_speakers = sorted(set(r.get("speaker", "F1") for r in rows))
+        target_speakers = found_speakers if found_speakers else ["F1", "M1"]
     per_spk = args.count // len(target_speakers)
     picked = []
     for spk in target_speakers:
@@ -624,11 +628,14 @@ def cmd_overfit_report(args) -> int:
         teacher_cer = 0.05
 
     cers = {"A": [], "B": [], "C": []}
+    cers_by_spk = {"A": {}, "B": {}, "C": {}}
     eval_dur_errs = []
     with torch.inference_mode():
         for idx, rec in enumerate(rows):
             text = _resolve_text(rec, manifest_map)
             item = dataset[idx]
+            spk_idx = int(item["speaker"])
+            spk_name = model.config.speakers[spk_idx] if spk_idx < len(model.config.speakers) else f"SPK_{spk_idx}"
             h, tm = model.encode(
                 item["tokens"][None],
                 item["stress"][None],
@@ -641,8 +648,9 @@ def cmd_overfit_report(args) -> int:
             for mode in ("A", "B", "C"):
                 audio = _synthesize_mode(model, item, mode)
                 hyp = transcribe_asr(asr, audio, sample_rate=cfg.sample_rate).text
-                cers[mode].append(compute_cer(text, hyp))
-
+                err = compute_cer(text, hyp)
+                cers[mode].append(err)
+                cers_by_spk[mode].setdefault(spk_name, []).append(err)
     mean_a = float(np.mean(cers["A"]))
     mean_b = float(np.mean(cers["B"]))
     mean_c = float(np.mean(cers["C"]))
@@ -678,6 +686,10 @@ def cmd_overfit_report(args) -> int:
             "A_gt_all": _summarize(cers["A"]),
             "B_gt_durations": _summarize(cers["B"]),
             "C_free_running": _summarize(cers["C"]),
+        },
+        "cer_modes_by_speaker": {
+            mode: {spk: _summarize(vals) for spk, vals in sorted(spk_dict.items())}
+            for mode, spk_dict in cers_by_spk.items()
         },
         "train_metrics": {
             "mel_first": mel_first,
@@ -898,7 +910,7 @@ def main() -> int:
     p_mo.add_argument("--train", type=Path, required=True)
     p_mo.add_argument("--output", type=Path, required=True)
     p_mo.add_argument("--count", type=int, default=32)
-    p_mo.add_argument("--speakers", type=str, default="F1,M1", help="Comma-separated speakers to balance (e.g. F1,M1 or F1,M1,F2,F3)")
+    p_mo.add_argument("--speakers", type=str, default=None, help="Comma-separated speakers to balance (default: auto-detect from train.jsonl, e.g. F1,M1,F2,F3)")
 
     p_ov = sub.add_parser("overfit-report")
     p_ov.add_argument("--checkpoint", type=Path, required=True)

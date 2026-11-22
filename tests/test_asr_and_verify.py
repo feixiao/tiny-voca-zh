@@ -242,6 +242,22 @@ def test_make_overfit_subset_multi_speaker(tmp_path):
         counts[r["speaker"]] = counts.get(r["speaker"], 0) + 1
     assert counts == {"F1": 2, "M1": 2, "F2": 2, "F3": 2}
 
+    out_file_auto = tmp_path / "overfit_auto.jsonl"
+    args_auto = argparse.Namespace(
+        train=train_file,
+        output=out_file_auto,
+        count=8,
+        speakers=None,
+    )
+    ret_auto = cmd_make_overfit_subset(args_auto)
+    assert ret_auto == 0
+    res_auto = [json.loads(line) for line in out_file_auto.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(res_auto) == 8
+    counts_auto = {}
+    for r in res_auto:
+        counts_auto[r["speaker"]] = counts_auto.get(r["speaker"], 0) + 1
+    assert counts_auto == {"F1": 2, "M1": 2, "F2": 2, "F3": 2}
+
 def test_split_dataset_multi_speaker(tmp_path):
     import sys
     from pathlib import Path
