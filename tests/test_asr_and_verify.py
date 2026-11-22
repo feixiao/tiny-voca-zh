@@ -1625,3 +1625,72 @@ def test_verify_training_gate_alignment_audit(tmp_path):
     res_fail = json.loads(rep_fail.read_text(encoding="utf-8"))
     assert res_fail["passed"] is False
     assert res_fail["checks"]["punct_above_p30_le_0.05"] is False
+
+
+def test_verify_training_diverse_picking_and_synthesis_modes():
+    import sys
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from scripts.verify_training import _pick_diverse_rows, _synthesize_mode
+    from tiny_voca_zh.config import Config
+    from tiny_voca_zh.model import TinyVocaZh
+    from tiny_voca_zh.text import phonemize
+
+    # 1. _pick_diverse_rows: small candidate set
+    small = [{"id": f"s_{i}", "text": f"text {i}"} for i in range(3)]
+    assert _pick_diverse_rows(small, 5) == small
+
+    # 2. _pick_diverse_rows: template prefix deduplication
+    cand = [
+        {"id": "rep_0", "text": "中华人民共和国北京天安门0"},
+        {"id": "rep_1", "text": "中华人民共和国北京天安门1"},
+        {"id": "rep_2", "text": "中华人民共和国北京天安门2"},
+        {"id": "rep_3", "text": "中华人民共和国北京天安门3"},
+        {"id": "uniq_0", "text": "海纳百川有容乃大"},
+        {"id": "uniq_1", "text": "壁立千仞无欲则刚"},
+    ]
+    chosen = _pick_diverse_rows(cand, count=3)
+    assert len(chosen) == 3
+    assert len({r["id"] for r in chosen}) == 3
+    assert any(r["id"].startswith("rep_") for r in chosen)
+    assert any(r["id"] == "uniq_0" for r in chosen)
+    assert any(r["id"] == "uniq_1" for r in chosen)
+
+    # 3. _synthesize_mode across modes A, B, and C
+    cfg = Config(speakers=("F1", "M1", "F2", "F3"))
+    model = TinyVocaZh(cfg).eval()
+
+    text = "你好世界。"
+    p = phonemize(text)
+    tok_len = len(p.ids)
+    frames = 33
+    durations = [3] * tok_len
+    assert sum(durations) == frames
+
+    item = {
+        "tokens": torch.tensor(p.ids, dtype=torch.long),
+        "stress": torch.tensor(p.stress, dtype=torch.long),
+        "speaker": 2,  # F2 (御姐音)
+        "durations": torch.tensor(durations, dtype=torch.long),
+        "prosody": torch.zeros(frames, 3),
+    }
+    item["prosody"][:, 1] = 1.0  # voiced
+
+    # Mode A (GT duration + GT prosody)
+    w_a = _synthesize_mode(model, item, mode="A")
+    assert len(w_a) == frames * cfg.hop
+    assert np.isfinite(w_a).all()
+    assert np.abs(w_a).max() <= 0.99001
+
+    # Mode B (GT duration + predicted prosody)
+    w_b = _synthesize_mode(model, item, mode="B")
+    assert len(w_b) == frames * cfg.hop
+    assert np.isfinite(w_b).all()
+    assert np.abs(w_b).max() <= 0.99001
+
+    # Mode C (Free synthesis)
+    w_c = _synthesize_mode(model, item, mode="C")
+    assert len(w_c) > 0
+    assert np.isfinite(w_c).all()
+    assert np.abs(w_c).max() <= 0.99001
