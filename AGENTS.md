@@ -316,7 +316,7 @@ make test
   - [`tests/test_model.py`](file:///Users/fx/wk/github/tiny-voca-zh/tests/test_model.py)：总参数量范围校验（$4.4\text{M} < \theta < 4.7\text{M}$）、脉冲序列生成、源-滤波器声码器合成维度、元音响音清浊约束、静音衰减门控、语速音高调节。
   - [`tests/test_align.py`](file:///Users/fx/wk/github/tiny-voca-zh/tests/test_align.py)：CTC 维特比算法解码、DP 字符对齐、回退持续时间分配、辅音持续帧数保护（$\le 7$ 帧）、`quality_probe` 质量探针校验。
   - [`tests/test_export.py`](file:///Users/fx/wk/github/tiny-voca-zh/tests/test_export.py)：ONNX 导出以及基于 `onnxruntime.InferenceSession` 的全链路真实推理验证。
-  - [`tests/test_infer.py`](file:///Users/fx/wk/github/tiny-voca-zh/tests/test_infer.py)：分句分词逻辑、标点切分、波形峰值限幅保护 (`limit_peak`)、发音人别名解析与非法角色拦截（仅允许 `F1`/`M1`，拒绝 `F2`/`M2` 暂未开放角色）。
+  - [`tests/test_infer.py`](file:///Users/fx/wk/github/tiny-voca-zh/tests/test_infer.py)：分句分词逻辑、标点切分、波形峰值限幅保护 (`limit_peak`)、4 角色发音人解析 (`F1`, `M1`, `F2` 御姐, `F3` 少女) 与未开放角色拦截 (`M2`)。
   - [`tests/test_data.py`](file:///Users/fx/wk/github/tiny-voca-zh/tests/test_data.py)：清音段连续音高插值 (`continuous_pitch`)、音素持续时间离散化分布、动态分桶采样器 (`BucketSampler`) 的状态保存与可复现性。
 
 ### 提交前质量卡点
