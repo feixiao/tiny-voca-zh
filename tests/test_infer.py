@@ -17,6 +17,11 @@ def test_sentences_split():
     assert sents[1] == "第二句话！"
     assert sents[2] == "第三句话？"
     assert sents[3] == "还有一句话"
+    dialogue = '她说：“你好！”然后离开了。'
+    s_dia = sentences(dialogue)
+    assert len(s_dia) == 2
+    assert s_dia[0] == '她说：“你好！”'
+    assert s_dia[1] == '然后离开了。'
 
 
 def test_finished_punctuation():

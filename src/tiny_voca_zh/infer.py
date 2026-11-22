@@ -14,7 +14,7 @@ from .text import NothingToPronounce, frontend_fingerprint, phonemize
 PEAK = 0.99
 
 # Sentence endings for Chinese: 。！？!?；;\n and Western .!?;
-_SENTENCE_SPLIT = re.compile(r'([。！？!?；;\n]+)')
+_SENTENCE_SPLIT = re.compile(r'([。！？!?；;\n]+[”’\'"\)）】》]*)')
 _CLAUSE_SPLIT = re.compile(r'([，,、—]+)')
 _CLOSING_PUNCT = "”’'\")）】》"
 DEFAULT_WEIGHTS = Path(__file__).resolve().parent.parent.parent / "weights" / "tiny-voca-zh.pt"
