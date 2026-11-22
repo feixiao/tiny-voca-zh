@@ -174,3 +174,21 @@ def test_extract_features_waveform_rms_energy_scale():
     assert -2.2 < float(np.median(interior)) < -1.7
     e_norm = (interior - cfg.energy_mean) / cfg.energy_scale
     assert float(np.max(e_norm)) < 2.0, f"Normalized energy {np.max(e_norm):.2f} too high (would clip at 3.0)"
+
+
+def test_extract_features_speaker_profiles():
+    cfg = Config()
+    sr = cfg.sample_rate
+    t = np.linspace(0, 0.5, int(sr * 0.5), endpoint=False, dtype=np.float32)
+
+    # 185 Hz sine wave extracted under F2 (御姐)
+    wave_f2 = 0.2 * np.sin(2 * np.pi * 185.0 * t)
+    feats_f2 = extract_features(wave_f2, cfg, speaker="F2")
+    assert feats_f2["frames"] > 0
+    assert torch.isfinite(feats_f2["prosody"]).all()
+
+    # 285 Hz sine wave extracted under F3 (少女)
+    wave_f3 = 0.2 * np.sin(2 * np.pi * 285.0 * t)
+    feats_f3 = extract_features(wave_f3, cfg, speaker="F3")
+    assert feats_f3["frames"] > 0
+    assert torch.isfinite(feats_f3["prosody"]).all()
