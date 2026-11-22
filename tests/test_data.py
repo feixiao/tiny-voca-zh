@@ -322,3 +322,77 @@ def test_journal_and_atomic_file_operations(tmp_path):
     j_atomic_json(journal_meta, {"status": "ok", "voices": 4})
     assert json.loads(data_meta.read_text(encoding="utf-8")) == {"status": "ok", "voices": 4}
     assert json.loads(journal_meta.read_text(encoding="utf-8")) == {"status": "ok", "voices": 4}
+def test_annotated_dataset_options_and_metadata(tmp_path):
+    from tiny_voca_zh.text import FINAL_IDS
+
+    feat_dir = tmp_path / "features"
+    feat_dir.mkdir(parents=True, exist_ok=True)
+
+    sample_final_id = next(iter(FINAL_IDS))
+    frames = 8
+    feat_file = feat_dir / "sample.pt"
+    torch.save({
+        "wave": torch.zeros(frames * 256),
+        "mel": torch.zeros(frames, 80),
+        "prosody": torch.zeros(frames, 3),  # voiced channel 0.0
+    }, feat_file)
+
+    manifest_path = tmp_path / "dataset.jsonl"
+    manifest_path.write_text(json.dumps({
+        "path": "features/sample.pt",
+        "tokens": [1, sample_final_id, 2],
+        "durations": [2, 4, 2],
+        "stress": [-5, 2, 99],
+        "frames": frames,
+        "speaker": "F2",
+    }) + "\n", encoding="utf-8")
+
+    cfg = Config()
+
+    # 1. voiced_vowels=True enforces voicing on vowel frames
+    ds_voiced = AnnotatedDataset(manifest_path, cfg, acoustic_root=tmp_path, voiced_vowels=True, cache=True)
+    item_v = ds_voiced[0]
+    assert item_v["prosody"][:2, 1].sum() == 0.0
+    assert (item_v["prosody"][2:6, 1] == 1.0).all()
+    assert item_v["prosody"][6:, 1].sum() == 0.0
+
+    # 2. voiced_vowels=False preserves original unvoiced flags
+    ds_unvoiced = AnnotatedDataset(manifest_path, cfg, acoustic_root=tmp_path, voiced_vowels=False, cache=False)
+    item_unv = ds_unvoiced[0]
+    assert (item_unv["prosody"][:, 1] == 0.0).all()
+
+    # 3. Stress clamping within [0, cfg.num_stress - 1]
+    assert item_v["stress"].tolist() == [0, 2, cfg.num_stress - 1]
+
+    # 4. Cache identity: cache=True reuses python object; cache=False instantiates fresh
+    assert ds_voiced[0] is ds_voiced[0]
+    assert ds_unvoiced[0] is not ds_unvoiced[0]
+
+    # 5. Metadata annotations.json resolution
+    sub_dir = tmp_path / "sub_data"
+    sub_dir.mkdir()
+    sub_manifest = sub_dir / "train.jsonl"
+    sub_manifest.write_text(json.dumps({
+        "path": "sample.pt",
+        "tokens": [1],
+        "durations": [2],
+        "frames": 2,
+    }) + "\n", encoding="utf-8")
+    meta_path = sub_dir / "annotations.json"
+    meta_path.write_text(json.dumps({
+        "acoustic_root": str(feat_dir),
+        "fingerprint": "meta_fp_test_123",
+    }), encoding="utf-8")
+
+    ds_meta = AnnotatedDataset(sub_manifest, cfg)
+    assert ds_meta.root == feat_dir
+    assert ds_meta.annotation == "meta_fp_test_123"
+
+    # 6. Empty manifest raises ValueError
+    empty_manifest = tmp_path / "empty.jsonl"
+    empty_manifest.write_text("", encoding="utf-8")
+    try:
+        AnnotatedDataset(empty_manifest, cfg)
+        assert False, "Empty manifest should raise ValueError"
+    except ValueError as exc:
+        assert "empty dataset manifest" in str(exc)
