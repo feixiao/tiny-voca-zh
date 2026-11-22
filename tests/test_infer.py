@@ -504,3 +504,40 @@ def test_infer_edge_cases_and_streaming_subclauses():
         assert torch.isfinite(joined).all()
         assert joined.abs().max().item() <= 0.99001
         assert len(utts) == 3
+
+
+def test_speak_text_multi_sentence_paragraph_and_seed_determinism():
+    from tiny_voca_zh.infer import speak_text
+
+    cfg = Config()
+    model = TinyVocaZh(cfg).eval()
+    model.duration.out.bias.data[0] = 2.0
+
+    # 1. Multi-sentence paragraph containing varied punctuation marks and newlines
+    paragraph = """
+    第一句：职场如战场，决策需要理智与远见。
+    第二句：今天天气真好呀，微风轻拂，阳光明媚！
+    第三句：截至2026年11月，系统的运行效率大幅提升了百分之38点5？
+    第四句；海纳百川，有容乃大；壁立千仞，无欲则刚。
+    """
+
+    for v in ("F1", "M1", "F2", "F3"):
+        joined, utts = speak_text(model, paragraph, voice=v, seed=42)
+        assert len(utts) >= 4, f"Expected >= 4 sentence utterances for {v}"
+        assert joined.ndim == 1 and joined.shape[0] > 0
+        assert torch.isfinite(joined).all()
+        assert joined.abs().max().item() <= 0.99001
+
+    # 2. Seed determinism: identical seed reproduces exact wave, different seed diverges
+    sample_phrase = "固定随机数种子可复现性测试。"
+    w_seed1, _ = speak_text(model, sample_phrase, voice="F2", seed=1001)
+    w_seed2, _ = speak_text(model, sample_phrase, voice="F2", seed=1001)
+    assert torch.equal(w_seed1, w_seed2), "Identical seed must produce identical wave"
+
+    w_diff_seed, _ = speak_text(model, sample_phrase, voice="F2", seed=2002)
+    assert not torch.equal(w_seed1, w_diff_seed), "Different seeds should produce divergent noise samples"
+
+    # 3. Speed scaling: higher speed produces strictly fewer samples
+    w_fast, _ = speak_text(model, sample_phrase, voice="F3", speed=1.5)
+    w_slow, _ = speak_text(model, sample_phrase, voice="F3", speed=0.7)
+    assert len(w_fast) < len(w_slow), f"Expected fast ({len(w_fast)}) < slow ({len(w_slow)})"
