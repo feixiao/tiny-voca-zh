@@ -520,3 +520,47 @@ def test_pinyin_split_apical_vowels_and_phonemized_invariants():
     assert p.tokens[0] == "<bos>" and p.tokens[-1] == "<eos>"
     assert p.ids[0] == SYMBOL_TO_ID["<bos>"] and p.ids[-1] == SYMBOL_TO_ID["<eos>"]
     assert p.stress[0] == 0 and p.stress[-1] == 0
+def test_text_normalization_multi_section_and_currency_invariants():
+    from tiny_voca_zh.tn import (
+        num_to_chinese_section,
+        num_to_chinese_int,
+        normalize_numbers,
+        normalize_text,
+    )
+    from tiny_voca_zh.text import phonemize
+
+    # 1. num_to_chinese_section exact 4-digit conversions
+    assert num_to_chinese_section("0") == ""
+    assert num_to_chinese_section("0000") == ""
+    assert num_to_chinese_section("0005") == "五"
+    assert num_to_chinese_section("0105") == "一百零五"
+    assert num_to_chinese_section("1005") == "一千零五"
+    assert num_to_chinese_section("1015") == "一千零一十五"
+    assert num_to_chinese_section("10") == "十"
+
+    # 2. num_to_chinese_int boundary and large integer values
+    assert num_to_chinese_int(0) == "零"
+    assert num_to_chinese_int(5) == "五"
+    assert num_to_chinese_int(10) == "十"
+    assert num_to_chinese_int(15) == "十五"
+    assert num_to_chinese_int(105) == "一百零五"
+    assert num_to_chinese_int(1005) == "一千零五"
+    assert num_to_chinese_int(10005) == "一万五"
+    assert num_to_chinese_int(100000005) == "一亿零五"
+
+    # 3. normalize_numbers currency, fractions, percentages, and time
+    assert normalize_numbers("¥128.5") == "一百二十八点五元"
+    assert normalize_numbers("$0.99") == "零点九九美元"
+    assert normalize_numbers("08:05") == "八点五分"
+    assert normalize_numbers("23:59") == "二十三点五十九分"
+    assert normalize_numbers("3/4") == "四分之三"
+    assert normalize_numbers("0.5%") == "百分之零点五"
+    assert normalize_numbers("100%") == "百分之一百"
+
+    # 4. normalize_text end-to-end integration and phonemization
+    raw = "2026年11月，原价$99.5，特价¥49.9（折扣率50%），欲購從速！"
+    norm = normalize_text(raw)
+    assert norm == "二零二六年十一月,原价九十九点五美元,特价四十九点九元(折扣率百分之五十),欲购从速!"
+    p = phonemize(norm)
+    assert len(p) > 0
+    assert p.tokens[0] == "<bos>" and p.tokens[-1] == "<eos>"
