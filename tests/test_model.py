@@ -344,13 +344,15 @@ def test_pitch_wobble_and_jitter():
     tokens = torch.tensor([p.ids])
     stress = torch.tensor([p.stress])
     lengths = torch.tensor([len(p)])
-    speakers = torch.tensor([0])
-
-    wave_clean, _, _ = model.synthesize(tokens, stress, lengths, speakers, pitch_jitter=0.0, seed=42)
-    wave_jitter, _, _ = model.synthesize(tokens, stress, lengths, speakers, pitch_jitter=0.4, seed=42)
-    assert torch.isfinite(wave_clean).all()
-    assert torch.isfinite(wave_jitter).all()
-    assert not torch.equal(wave_clean, wave_jitter)
+    for spk_idx, spk_name in enumerate(("F1", "M1", "F2", "F3")):
+        speakers = torch.tensor([spk_idx])
+        wave_clean, _, _ = model.synthesize(tokens, stress, lengths, speakers, pitch_jitter=0.0, seed=42)
+        wave_jitter, _, _ = model.synthesize(tokens, stress, lengths, speakers, pitch_jitter=0.4, seed=42)
+        wave_jitter_rep, _, _ = model.synthesize(tokens, stress, lengths, speakers, pitch_jitter=0.4, seed=42)
+        assert torch.isfinite(wave_clean).all(), f"Failed finite clean wave for {spk_name}"
+        assert torch.isfinite(wave_jitter).all(), f"Failed finite jitter wave for {spk_name}"
+        assert not torch.equal(wave_clean, wave_jitter), f"Jitter must perturb waveform for {spk_name}"
+        assert torch.equal(wave_jitter, wave_jitter_rep), f"Jitter must be strictly deterministic with fixed seed for {spk_name}"
 
 def test_pause_gate_silences_non_phone_frames():
     torch.manual_seed(42)
