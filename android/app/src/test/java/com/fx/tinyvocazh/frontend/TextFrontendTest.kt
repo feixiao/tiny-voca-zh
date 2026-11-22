@@ -88,4 +88,72 @@ class TextFrontendTest {
         assertEquals("一三八零零一三八零零零", TextFrontend.normalizeNumbers("13800138000"))
         assertEquals("二百一十", TextFrontend.normalizeNumbers("210"))
     }
+
+    @Test
+    fun splitPinyinRulesAndApicalVowels() {
+        // 1. Standard initial and final split
+        assertEquals(Triple("h", "ao", 3), TextFrontend.splitPinyin("hao3"))
+        assertEquals(Triple("m", "a", 1), TextFrontend.splitPinyin("ma1"))
+
+        // 2. Apical vowels: zhi/chi/shi/ri -> ir; zi/ci/si -> iz
+        assertEquals(Triple("zh", "ir", 1), TextFrontend.splitPinyin("zhi1"))
+        assertEquals(Triple("ch", "ir", 2), TextFrontend.splitPinyin("chi2"))
+        assertEquals(Triple("sh", "ir", 4), TextFrontend.splitPinyin("shi4"))
+        assertEquals(Triple("r", "ir", 4), TextFrontend.splitPinyin("ri4"))
+        assertEquals(Triple("z", "iz", 1), TextFrontend.splitPinyin("zi1"))
+        assertEquals(Triple("c", "iz", 2), TextFrontend.splitPinyin("ci2"))
+        assertEquals(Triple("s", "iz", 4), TextFrontend.splitPinyin("si4"))
+
+        // 3. Umlaut ü/u conversions (lü, ju, qu, xu)
+        assertEquals(Triple("l", "v", 4), TextFrontend.splitPinyin("lü4"))
+        assertEquals(Triple("j", "v", 1), TextFrontend.splitPinyin("ju1"))
+        assertEquals(Triple("x", "ve", 2), TextFrontend.splitPinyin("xue2"))
+        assertEquals(Triple("q", "van", 1), TextFrontend.splitPinyin("quan1"))
+        assertEquals(Triple("x", "vn", 2), TextFrontend.splitPinyin("xun2"))
+
+        // 4. Compound finals and default neutral tone
+        assertEquals(Triple("l", "iu", 4), TextFrontend.splitPinyin("liu4"))
+        assertEquals(Triple("g", "ui", 3), TextFrontend.splitPinyin("gui3"))
+        assertEquals(Triple("d", "e", 5), TextFrontend.splitPinyin("de"))
+        assertEquals(Triple("", "", 0), TextFrontend.splitPinyin(""))
+    }
+
+    @Test
+    fun normalizePunctuationAndExtendedNumbers() {
+        val rawPunct = "“你好，世界！这是：‘测试’（语音）……～”"
+        val normPunct = TextFrontend.normalizePunct(rawPunct)
+        assertEquals("\"你好,世界!这是:'测试'(语音)…—\"", normPunct)
+
+        assertEquals("零", TextFrontend.numToChinese(0L))
+        assertEquals("一亿", TextFrontend.numToChinese(100_000_000L))
+        assertEquals("一万一", TextFrontend.numToChinese(10_001L))
+        assertEquals("二千零二十六", TextFrontend.numToChinese(2026L))
+        assertEquals("负十五", TextFrontend.numToChinese(-15L))
+    }
+
+    @Test
+    fun toneSandhiRulesInPhonemize() {
+        val sym = symbolToId()
+        val d = dict()
+
+        // 1. "不是" (不 before 4th tone -> tone 2) vs "不想" (不 before 3rd tone -> tone 4)
+        val pBuShi = TextFrontend.phonemize("不是", d, sym)
+        val pBuXiang = TextFrontend.phonemize("不想", d, sym)
+        assertArrayEquals(intArrayOf(0, 2, 2, 4, 4, 0), pBuShi.stress)
+        assertArrayEquals(intArrayOf(0, 4, 4, 3, 3, 0), pBuXiang.stress)
+
+        // 2. "一个" (一 before 4th tone -> tone 2) vs "一天" (一 before 1st tone -> tone 4)
+        val pYiGe = TextFrontend.phonemize("一个", d, sym)
+        val pYiTian = TextFrontend.phonemize("一天", d, sym)
+        assertArrayEquals(intArrayOf(0, 2, 2, 4, 4, 0), pYiGe.stress)
+        assertArrayEquals(intArrayOf(0, 4, 4, 1, 1, 0), pYiTian.stress)
+
+        // 3. "你好" (3-3 tone sandhi -> first syllable becomes tone 2)
+        val pNiHao = TextFrontend.phonemize("你好", d, sym)
+        assertArrayEquals(intArrayOf(0, 2, 2, 3, 3, 0), pNiHao.stress)
+
+        // 4. "看看" (AA reduplication -> second syllable becomes neutral tone 5)
+        val pKanKan = TextFrontend.phonemize("看看", d, sym)
+        assertArrayEquals(intArrayOf(0, 4, 4, 5, 5, 0), pKanKan.stress)
+    }
 }
