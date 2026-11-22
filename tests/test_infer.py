@@ -205,6 +205,16 @@ def test_infer_cli_main(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.argv", ["tiny-voca-zh-speak", "--text", "测试少女语音。", "--voice", "F3", "--output", str(out_f3)])
     main()
     assert out_f3.exists() and out_f3.stat().st_size > 1000
+    out_f1 = tmp_path / "f1.wav"
+    monkeypatch.setattr("sys.argv", ["tiny-voca-zh-speak", "--text", "测试标准女声语音。", "--voice", "标准女声", "--output", str(out_f1)])
+    main()
+    assert out_f1.exists() and out_f1.stat().st_size > 1000
+
+    out_m1 = tmp_path / "m1.wav"
+    monkeypatch.setattr("sys.argv", ["tiny-voca-zh-speak", "--text", "测试标准男声语音。", "--voice", "标准男声", "--output", str(out_m1)])
+    main()
+    assert out_m1.exists() and out_m1.stat().st_size > 1000
+
 
     out_tilt = tmp_path / "tilt.wav"
     monkeypatch.setattr("sys.argv", [
