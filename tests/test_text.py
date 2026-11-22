@@ -9,18 +9,23 @@ from tiny_voca_zh.g2p import g2p, split_pinyin, apply_tone_sandhi
 
 def test_symbols_inventory():
     assert len(SYMBOLS) == 80
-    assert SYMBOLS[0] == "<pad>"
-    assert SYMBOLS[1] == "<bos>"
-    assert SYMBOLS[2] == "<eos>"
-    assert "b" in SYMBOL_TO_ID
-    assert "," in SYMBOL_TO_ID
-    # Verify native phonemes are preserved
+    assert len(set(SYMBOLS)) == 80  # Strict uniqueness
+    assert all(SYMBOL_TO_ID[s] == idx for idx, s in enumerate(SYMBOLS))  # Bijective mapping
+
+    # 1. Special tokens block (indices 0..4)
+    assert list(SYMBOLS[:5]) == ["<pad>", "<bos>", "<eos>", "<sp>", "<unk>"]
+
+    # 2. Punctuation block (indices 5..16)
+    assert list(SYMBOLS[5:17]) == [",", ".", "?", "!", ";", ":", '"', "'", "(", ")", "—", "…"]
+
+    # 3. Phoneme inventory block (indices 17..79, 63 phonemes)
+    assert len(SYMBOLS[17:]) == 63
     assert "zh" in SYMBOL_TO_ID
     assert "j" in SYMBOL_TO_ID
     assert "v" in SYMBOL_TO_ID
     assert "ir" in SYMBOL_TO_ID
     assert "iz" in SYMBOL_TO_ID
-
+    assert "er" in SYMBOL_TO_ID
 
 def test_frontend_fingerprint_and_identity():
     ident = frontend_identity()
