@@ -728,3 +728,82 @@ def test_cmd_overfit_report_four_speakers(tmp_path, monkeypatch):
         assert report["cer_modes_by_speaker"]["A"][spk]["mean"] == 0.0
         assert report["cer_modes_by_speaker"]["B"][spk]["mean"] == 0.0
         assert report["cer_modes_by_speaker"]["C"][spk]["mean"] == 0.0
+def test_cmd_ablation_report_four_speakers(tmp_path, monkeypatch):
+    import argparse
+    import json
+    import sys
+    from pathlib import Path
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    import scripts.verify_training as vt_module
+    from scripts.verify_training import cmd_ablation_report
+
+    clean_dir = tmp_path / "clean"
+    dirty_dir = tmp_path / "dirty"
+    clean_dir.mkdir()
+    dirty_dir.mkdir()
+
+    feat_dir = tmp_path / "features"
+    feat_dir.mkdir()
+    val_manifest = tmp_path / "val_manifest.jsonl"
+    report_file = tmp_path / "ablation_report.json"
+
+    val_manifest.write_text(
+        json.dumps({"id": "val_1", "speaker": "F1", "text": "测试", "tokens": [1], "durations": [1], "frames": 1}) + "\n",
+        encoding="utf-8"
+    )
+
+    for st in (100, 200):
+        (clean_dir / f"checkpoint_{st:06d}.pt").touch()
+        (dirty_dir / f"checkpoint_{st:06d}.pt").touch()
+
+    def mock_eval_ckpt(ckpt_path, val_man, feat_root):
+        is_clean = "clean" in str(ckpt_path)
+        step = int(ckpt_path.stem.split("_")[-1])
+        mel_base = 0.50 if is_clean else 0.80
+        dur_base = 0.05 if is_clean else 0.15
+        step_factor = 1.0 - (step / 1000.0) * 0.1
+        by_spk = {}
+        for spk in ("F1", "M1", "F2", "F3"):
+            by_spk[spk] = {
+                "mel": round(mel_base * step_factor, 4),
+                "duration_length_error": round(dur_base * step_factor, 4),
+                "pitch_error_semitones": 0.5,
+                "voicing_accuracy": 0.98,
+            }
+        return {
+            "all": {
+                "mel": round(mel_base * step_factor, 4),
+                "duration_length_error": round(dur_base * step_factor, 4),
+                "pitch_error_semitones": 0.5,
+                "voicing_accuracy": 0.98,
+            },
+            "by_speaker": by_spk,
+        }
+
+    monkeypatch.setattr(vt_module, "_eval_ckpt_by_speaker", mock_eval_ckpt)
+    args = argparse.Namespace(
+        clean_dir=clean_dir,
+        dirty_dir=dirty_dir,
+        clean_val=val_manifest,
+        dirty_val=val_manifest,
+        clean_features=feat_dir,
+        dirty_features=feat_dir,
+        seed2_dir=None,
+        steps="100,200",
+        record_cer=False,
+        output=report_file,
+    )
+    ret = cmd_ablation_report(args)
+    assert ret == 0
+    assert report_file.exists()
+    report = json.loads(report_file.read_text(encoding="utf-8"))
+    assert report["gate"] == "G3_ablation"
+    assert report["passed"] is True
+    assert report["checks"]["clean_beats_dirty_at_eval_steps"] is True
+    assert report["checks"]["clean_non_rebound"] is True
+    assert report["checks"]["per_speaker_improved"] is True
+    for spk in ("F1", "M1", "F2", "F3"):
+        assert spk in report["clean"]["200"]["by_speaker"]
+        assert spk in report["dirty"]["200"]["by_speaker"]
