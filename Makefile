@@ -112,8 +112,14 @@ eval-golden: ## 运行标准金标测试集评估 (FunASR Paraformer-zh CER 识�
 	@echo -e "$(CYAN)[EVAL] 正在运行统一中文 ASR (Paraformer-zh) 盲测评估...$(RESET)"
 	@$(PYTHON) scripts/evaluate.py \
 		--model "$(CHECKPOINT)" \
-		--output-dir "runs/eval_golden"
+		--output-dir "runs/eval_golden" $(EVAL_ARGS)
 	@echo -e "$(GREEN)[SUCCESS] 评估完成，报告保存在 runs/eval_golden/report.json$(RESET)"
+
+eval-f2: ## 运行御姐音 (F2 Vivian) 全量金标集盲测评估
+	@$(MAKE) eval-golden EVAL_ARGS="--voice F2 --override-voice"
+
+eval-f3: ## 运行少女音 (F3 Mia) 全量金标集盲测评估
+	@$(MAKE) eval-golden EVAL_ARGS="--voice F3 --override-voice"
 
 ##@ 3. 训练正确性验证门禁 (Verification Gates: G0-G3)
 

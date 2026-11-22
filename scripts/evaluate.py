@@ -43,6 +43,9 @@ def main():
     parser.add_argument("--output-dir", type=Path, default=Path("runs/evaluation_results"), help="Directory for output wavs and report")
     parser.add_argument("--device", type=str, default="cpu", help="Compute device (cpu, mps)")
     parser.add_argument("--no-asr", action="store_true", help="Skip ASR CER evaluation")
+    parser.add_argument("--voice", type=str, default=None, help="Filter test sentences by voice (e.g. F1, M1, F2, F3)")
+    parser.add_argument("--override-voice", action="store_true", help="Force all test sentences to synthesize using specified --voice")
+    parser.add_argument("--limit", type=int, default=None, help="Limit number of test sentences to evaluate")
     args = parser.parse_args()
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -64,6 +67,18 @@ def main():
     else:
         sentences = list(DEFAULT_GOLDEN_SENTENCES)
         print(f"[INFO] {args.test_set} not found; using built-in {len(sentences)} golden test sentences.")
+
+    if args.voice:
+        v_target = args.voice.strip().upper()
+        if args.override_voice:
+            sentences = [{**item, "speaker": v_target} for item in sentences]
+        else:
+            sentences = [item for item in sentences if item.get("speaker", "F1").strip().upper() == v_target]
+            if not sentences:
+                print(f"[WARNING] No test sentences found matching voice {args.voice!r}.")
+
+    if args.limit and args.limit > 0:
+        sentences = sentences[:args.limit]
 
     # Load ASR model if requested
     asr_model = None

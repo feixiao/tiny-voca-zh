@@ -311,6 +311,36 @@ def test_evaluate_script_cli(tmp_path, monkeypatch):
         assert item["peak"] <= 0.999
         assert not item["clipping"]
         assert item["rtf"] > 0
+
+    # Test evaluate.py with --voice F2 --override-voice --limit 2
+    out_dir_f2 = tmp_path / "eval_out_f2"
+    monkeypatch.setattr("sys.argv", [
+        "evaluate.py",
+        "--test-set", str(test_jsonl),
+        "--output-dir", str(out_dir_f2),
+        "--voice", "F2",
+        "--override-voice",
+        "--limit", "2",
+        "--no-asr"
+    ])
+    eval_main()
+    report_f2 = json.loads((out_dir_f2 / "report.json").read_text(encoding="utf-8"))
+    assert report_f2["total_sentences"] == 2
+    assert all(item["speaker"] == "F2" for item in report_f2["items"])
+
+    # Test evaluate.py with --voice F3 filter
+    out_dir_f3 = tmp_path / "eval_out_f3"
+    monkeypatch.setattr("sys.argv", [
+        "evaluate.py",
+        "--test-set", str(test_jsonl),
+        "--output-dir", str(out_dir_f3),
+        "--voice", "F3",
+        "--no-asr"
+    ])
+    eval_main()
+    report_f3 = json.loads((out_dir_f3 / "report.json").read_text(encoding="utf-8"))
+    assert report_f3["total_sentences"] == 1
+    assert report_f3["items"][0]["speaker"] == "F3"
 def test_golden_test_set_integrity_and_evaluation(tmp_path, monkeypatch):
     import json
     import sys
