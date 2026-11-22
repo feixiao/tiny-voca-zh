@@ -65,6 +65,21 @@ def test_pulse_train():
     assert wave_dirac.shape == (1, 4 * 256)
     assert torch.isfinite(wave_dirac).all()
 
+    # 3. Target F0 pulse trains for F2 (御姐 185 Hz) and F3 (少女 285 Hz)
+    f0_f2 = torch.full((1, 8), 185.0)
+    wave_f2 = pulse_train(f0_f2, sample_rate=24000, hop=256, limit=0.22, schroeder=True)
+    assert wave_f2.shape == (1, 8 * 256) and torch.isfinite(wave_f2).all()
+    rms_f2 = wave_f2.pow(2).mean().sqrt()
+    assert 0.8 < rms_f2.item() < 1.2
+    assert (wave_f2.abs().max() / rms_f2) < 4.0
+
+    f0_f3 = torch.full((1, 8), 285.0)
+    wave_f3 = pulse_train(f0_f3, sample_rate=24000, hop=256, limit=0.22, schroeder=True)
+    assert wave_f3.shape == (1, 8 * 256) and torch.isfinite(wave_f3).all()
+    rms_f3 = wave_f3.pow(2).mean().sqrt()
+    assert 0.8 < rms_f3.item() < 1.2
+    assert (wave_f3.abs().max() / rms_f3) < 4.0
+
 
 def test_smooth_voiced_gate():
     voiced = torch.tensor([[0.0, 1.0, 1.0, 0.0]])
