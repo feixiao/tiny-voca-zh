@@ -89,8 +89,16 @@ def test_export_cli_main(tmp_path, monkeypatch):
     meta_json = out_onnx.with_suffix(".json")
     assert meta_json.exists()
     meta_data = json.loads(meta_json.read_text(encoding="utf-8"))
-    assert "F2" in meta_data["available_voices"]
-    assert "F3" in meta_data["available_voices"]
+    assert set(meta_data["available_voices"]) == {"F1", "M1", "F2", "F3"}
+    assert set(meta_data["voice_profiles"].keys()) == {"F1", "M1", "F2", "F3"}
+    for spk in ("F1", "M1", "F2", "F3"):
+        prof = meta_data["voice_profiles"][spk]
+        assert "name" in prof
+        assert "speed" in prof
+        assert "pitch_shift" in prof
+        assert "pitch_range" in prof
+        assert "timbre_tilt" in prof
+        assert "speaker_slot" in prof
 
 def test_onnx_runtime_trained_model_f2_f3_pitch_separation(tmp_path):
     import librosa
