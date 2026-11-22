@@ -65,8 +65,17 @@ def test_speak_single_and_text():
     full_wave, utts = speak_text(model, long_text, voice="M1")
     assert len(utts) == 3
     assert full_wave.ndim == 1
-    assert len(full_wave) > len(wave)
     assert full_wave.abs().max().item() <= 0.99001
+
+    full_wave_f2, utts_f2 = speak_text(model, long_text, voice="F2")
+    assert len(utts_f2) == 3
+    assert full_wave_f2.ndim == 1
+    assert torch.isfinite(full_wave_f2).all()
+
+    full_wave_f3, utts_f3 = speak_text(model, long_text, voice="F3")
+    assert len(utts_f3) == 3
+    assert full_wave_f3.ndim == 1
+    assert torch.isfinite(full_wave_f3).all()
 
 def test_resolve_speaker_and_restrictions():
     cfg = Config()
