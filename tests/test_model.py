@@ -193,14 +193,14 @@ def test_pause_gate_silences_non_phone_frames():
     tokens = torch.tensor([p.ids])
     stress = torch.tensor([p.stress])
     lengths = torch.tensor([len(p)])
-    speakers = torch.tensor([0])
-
-    wave, _, info = model.synthesize(tokens, stress, lengths, speakers)
-    durs = info["durations"][0]
-    bos_samples = int(durs[0].item()) * cfg.hop
-    eos_samples = int(durs[-1].item()) * cfg.hop
-    assert wave[0, :bos_samples - cfg.hop].abs().max().item() == 0.0
-    assert wave[0, -eos_samples + cfg.hop:].abs().max().item() == 0.0
+    for spk_id in range(len(cfg.speakers)):
+        speakers = torch.tensor([spk_id])
+        wave, _, info = model.synthesize(tokens, stress, lengths, speakers)
+        durs = info["durations"][0]
+        bos_samples = int(durs[0].item()) * cfg.hop
+        eos_samples = int(durs[-1].item()) * cfg.hop
+        assert wave[0, :bos_samples - cfg.hop].abs().max().item() == 0.0
+        assert wave[0, -eos_samples + cfg.hop:].abs().max().item() == 0.0
 
 def test_model_speed_and_pitch():
     from tiny_voca_zh.infer import DEFAULT_WEIGHTS, load_model
