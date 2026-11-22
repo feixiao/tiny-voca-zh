@@ -166,6 +166,10 @@ def test_model_speed_and_pitch():
     assert torch.isfinite(wave_fast).all()
     assert torch.isfinite(wave_slow).all()
 
+    wave_high, _, _ = model.synthesize(tokens, stress, lengths, speakers, pitch_shift=0.1165)
+    wave_low, _, _ = model.synthesize(tokens, stress, lengths, speakers, pitch_shift=-0.3036)
+    assert torch.isfinite(wave_high).all()
+    assert torch.isfinite(wave_low).all()
 def test_legacy_warm_start_seeds_changed_embeddings_and_vocoder():
     symbols = ["<pad>", "<bos>", "<eos>", "<sp>", "<unk>", ",", ".", "?", "!", ";", ":", '"', "'", "(", ")", "—", "…"]
     symbols.extend(sorted({ipa for source in LEGACY_IPA_SOURCES.values() for ipa in source}))
