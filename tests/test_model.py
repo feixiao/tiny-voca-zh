@@ -670,6 +670,9 @@ def test_training_system_objective_four_speakers_and_crops():
     grad_voices = system.model.voices.weight.grad
     assert grad_voices.shape == (4, 192)
     assert all(g.norm().item() > 0 for g in grad_voices)
+    grad_frame_voices = system.model.frame_voices.weight.grad
+    assert grad_frame_voices.shape == (4, 192)
+    assert all(g.norm().item() > 0 for g in grad_frame_voices)
 
     # Waveform crops for GAN discriminators
     fake_w = torch.randn(4, frames * cfg.hop)
