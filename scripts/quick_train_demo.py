@@ -11,9 +11,10 @@ from tiny_voca_zh.text import phonemize
 from tiny_voca_zh.train import TrainingSystem, export_model
 
 
-def make_dummy_batch(cfg: Config, texts, speaker_id=0):
+def make_dummy_batch(cfg: Config, texts, speaker_id=None):
     items = []
-    for t in texts:
+    for idx, t in enumerate(texts):
+        spk = idx % len(cfg.speakers) if speaker_id is None else (speaker_id[idx] if isinstance(speaker_id, list) else speaker_id)
         p = phonemize(t)
         # Allocate dummy 4 frames per token
         durations = [4] * len(p)
@@ -24,7 +25,7 @@ def make_dummy_batch(cfg: Config, texts, speaker_id=0):
             "tokens": torch.tensor(p.ids, dtype=torch.long),
             "tones": torch.tensor(p.tones, dtype=torch.long),
             "durations": torch.tensor(durations, dtype=torch.long),
-            "speaker": speaker_id,
+            "speaker": spk,
             "wave": torch.randn(total_samples),
             "mel": torch.randn(total_frames, cfg.n_mels),
             "prosody": torch.stack((
