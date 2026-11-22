@@ -62,6 +62,28 @@ def test_distribute_durations():
     assert durations[1] >= 1
     assert durations[2] >= 1
 
+    # Empty tokens edge case
+    assert distribute_durations([], 50) == []
+
+    # Real dialogue phoneme sequences across all 4 personas
+    from tiny_voca_zh.text import phonemize
+    dialogues = {
+        "F1": "你好，欢迎使用汉语超轻量级语音合成系统。",
+        "M1": "早上好，今天的跨国视频会议准备得怎么样了？",
+        "F2": "职场如战场，决策需要理智与远见。无论面对多大压力，保持沉稳才是取胜之道。",
+        "F3": "今天天气真好呀，阳光明媚，微风轻拂，我们一起去公园散步吧！",
+    }
+    for voice, text in dialogues.items():
+        p = phonemize(text)
+        toks = list(p.ids)
+        n = len(toks)
+        for tf in (n, n + 1, n * 2 + 3, n * 5 + 7, 300):
+            durs = distribute_durations(toks, tf)
+            assert len(durs) == n, f"Length mismatch for {voice}"
+            assert sum(durs) == tf, f"Frame conservation failure for {voice}"
+            assert all(d >= 1 for d in durs), f"Duration floor violation for {voice}"
+            assert max(durs) - min(durs) <= 1, f"Uniformity violation for {voice}"
+
 
 def test_bucket_sampler():
     lengths = [10, 15, 20, 25, 30, 35, 40, 45, 50]
