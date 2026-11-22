@@ -475,3 +475,51 @@ def test_spectral_loss_and_discriminators():
     assert torch.isfinite(d_loss) and d_loss.item() > 0.0
     assert torch.isfinite(adv_loss) and adv_loss.item() > 0.0
     assert torch.isfinite(fm_loss) and fm_loss.item() > 0.0
+def test_training_system_objective_four_speakers_and_crops():
+    from tiny_voca_zh.train import TrainingSystem, crops, learning_rate
+
+    cfg = Config(speakers=("F1", "M1", "F2", "F3"))
+    system = TrainingSystem(cfg)
+    frames = 12
+    toks = [SYMBOL_TO_ID["<bos>"], SYMBOL_TO_ID["a"], SYMBOL_TO_ID[","], SYMBOL_TO_ID["b"], SYMBOL_TO_ID["<eos>"]]
+    durs = [1, 4, 2, 4, 1]
+    t_len = len(toks)
+
+    batch = {
+        "tokens": torch.tensor([toks] * 4, dtype=torch.long),
+        "stress": torch.zeros(4, t_len, dtype=torch.long),
+        "token_lengths": torch.tensor([t_len] * 4, dtype=torch.long),
+        "speakers": torch.arange(4, dtype=torch.long),
+        "durations": torch.tensor([durs] * 4, dtype=torch.long),
+        "prosody": torch.zeros(4, frames, 3),
+        "pitch_trusted": torch.ones(4, frames),
+        "mel": torch.zeros(4, frames, cfg.n_mels),
+        "wave": torch.zeros(4, frames * cfg.hop),
+    }
+    batch["prosody"][:, :, 1] = 1.0
+
+    loss, terms, out = system.objective(batch, teacher_probability=0.5)
+    assert torch.isfinite(loss) and loss.item() > 0.0
+    for term_name in ("duration", "pause", "pitch", "voicing", "energy", "mel_head", "stft", "mel"):
+        assert term_name in terms
+        assert torch.isfinite(terms[term_name])
+
+    loss.backward()
+    grad_voices = system.model.voices.weight.grad
+    assert grad_voices.shape == (4, 192)
+    assert all(g.norm().item() > 0 for g in grad_voices)
+
+    # Waveform crops for GAN discriminators
+    fake_w = torch.randn(4, frames * cfg.hop)
+    real_w = torch.randn(4, frames * cfg.hop)
+    lens_w = torch.tensor([frames * cfg.hop] * 4)
+    c_fake, c_real, _ = crops(fake_w, real_w, lens_w, size=256, count=2)
+    assert c_fake.shape == (8, 256)
+    assert c_real.shape == (8, 256)
+
+    # Learning rate schedule
+    lr_0 = learning_rate(0, base=1e-3, warmup=100, half_life=1000)
+    lr_100 = learning_rate(100, base=1e-3, warmup=100, half_life=1000)
+    lr_1100 = learning_rate(1100, base=1e-3, warmup=100, half_life=1000)
+    assert lr_0 < lr_100
+    assert abs(lr_1100 - lr_100 * 0.5) < 1e-5
