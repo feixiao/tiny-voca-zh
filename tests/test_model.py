@@ -851,3 +851,62 @@ def test_training_system_objective_four_speakers_and_crops():
     lr_1100 = learning_rate(1100, base=1e-3, warmup=100, half_life=1000)
     assert lr_0 < lr_100
     assert abs(lr_1100 - lr_100 * 0.5) < 1e-5
+def test_training_validation_and_listening_samples(tmp_path):
+    import soundfile as sf
+    from tiny_voca_zh.train import (
+        TrainingSystem, evaluate_validation, generate_listening_samples, VALIDATION_SENTENCES
+    )
+
+    cfg = Config(speakers=("F1", "M1", "F2", "F3"))
+    system = TrainingSystem(cfg).train()
+
+    class MockDataset:
+        def __init__(self, c):
+            self.c = c
+            self.speakers = [0, 1, 2, 3] * 4
+            self.lengths = [12] * len(self.speakers)
+            p = phonemize("测试多发音人验证集评估。")
+            self.tokens = torch.tensor(p.ids, dtype=torch.long)
+            self.stress = torch.tensor(p.stress, dtype=torch.long)
+            self.durations = torch.ones(len(p.ids), dtype=torch.long)
+            self.frames = len(p.ids)
+            self.mel = torch.zeros(self.frames, c.n_mels)
+            self.prosody = torch.zeros(self.frames, 3)
+            self.prosody[:, 1] = 1.0
+            self.wave = torch.zeros(self.frames * c.hop)
+            self.pitch_trusted = torch.ones(self.frames)
+
+        def __len__(self):
+            return len(self.speakers)
+
+        def __getitem__(self, idx):
+            return {
+                "tokens": self.tokens,
+                "stress": self.stress,
+                "speaker": self.speakers[idx],
+                "durations": self.durations,
+                "frames": self.frames,
+                "mel": self.mel,
+                "prosody": self.prosody,
+                "wave": self.wave,
+                "pitch_trusted": self.pitch_trusted,
+            }
+
+    ds = MockDataset(cfg)
+    val_metrics = evaluate_validation(system, ds, device="cpu", max_batches=2)
+    assert "base_loss" in val_metrics and "mel" in val_metrics and "stft" in val_metrics
+    assert system.training is True
+
+    # Listening sample generation across all 4 personas
+    samples_out = tmp_path / "train_run"
+    generate_listening_samples(system.model, samples_out, step=100)
+    assert system.model.training is True
+
+    samples_dir = samples_out / "samples"
+    assert samples_dir.exists()
+    for voice, _ in VALIDATION_SENTENCES:
+        wav_file = samples_dir / f"step_000100_{voice}.wav"
+        assert wav_file.exists()
+        audio, sr = sf.read(str(wav_file))
+        assert sr == cfg.sample_rate
+        assert len(audio) > 0
