@@ -359,8 +359,14 @@ def test_legacy_warm_start_seeds_changed_embeddings_and_vocoder():
         "frontend": {"symbols": symbols},
         "model": legacy.state_dict(),
     })
-    # F3 is seeded from legacy F2 (index 0)
-    assert torch.equal(target_4spk.voices.weight[3], legacy.voices.weight[0])
+    # All 4 target speakers (F1, M1, F2, F3) correctly mapped from legacy F2 / M2
+    assert torch.equal(target_4spk.voices.weight[0], legacy.voices.weight[0])  # F1 -> legacy F2
+    assert torch.equal(target_4spk.frame_voices.weight[0], legacy.frame_voices.weight[0])
+    assert torch.equal(target_4spk.voices.weight[1], legacy.voices.weight[1])  # M1 -> legacy M2
+    assert torch.equal(target_4spk.frame_voices.weight[1], legacy.frame_voices.weight[1])
+    assert torch.equal(target_4spk.voices.weight[2], legacy.voices.weight[0])  # F2 -> legacy F2
+    assert torch.equal(target_4spk.frame_voices.weight[2], legacy.frame_voices.weight[0])
+    assert torch.equal(target_4spk.voices.weight[3], legacy.voices.weight[0])  # F3 -> legacy F2
     assert torch.equal(target_4spk.frame_voices.weight[3], legacy.frame_voices.weight[0])
     set_vocoder_trainable(target, False)
     assert not any(parameter.requires_grad for parameter in target.vocoder.parameters())
