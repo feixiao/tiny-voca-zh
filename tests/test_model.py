@@ -1311,3 +1311,70 @@ def test_model_expand_hard_prosody_and_frequency_clamping():
     assert exp_lens.item() == 5
     assert exp_mask.sum().item() == 5
     assert torch.isfinite(exp_h).all()
+def test_model_widen_pitch_wobble_pause_gate_and_bounds():
+    import math
+    from tiny_voca_zh.config import Config
+    from tiny_voca_zh.model import TinyVocaZh
+
+    cfg = Config()
+    model = TinyVocaZh(cfg).eval()
+
+    # 1. widen_pitch properties (identity, mean-preserving variance scaling)
+    b, t = 2, 10
+    prosody = torch.zeros(b, t, 3)
+    prosody[:, :, 0] = torch.tensor([[-0.5, -0.3, -0.1, 0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6],
+                                     [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]])
+    prosody[:, :, 1] = 1.0  # all voiced
+    frame_mask = torch.ones(b, t, dtype=torch.bool)
+
+    # Identity at pitch_range = 1.0
+    p_1 = TinyVocaZh.widen_pitch(prosody, frame_mask, 1.0)
+    assert torch.allclose(p_1, prosody)
+
+    # Flatten at pitch_range = 0.0
+    p_0 = TinyVocaZh.widen_pitch(prosody, frame_mask, 0.0)
+    mean_0 = prosody[0, :, 0].mean()
+    assert torch.allclose(p_0[0, :, 0], torch.full((t,), mean_0), atol=1e-5)
+
+    # Mean preservation and variance expansion with F3 pitch_range=1.20
+    p_f3 = TinyVocaZh.widen_pitch(prosody, frame_mask, 1.20)
+    assert torch.allclose(p_f3[0, :, 0].mean(), prosody[0, :, 0].mean(), atol=1e-5)
+    assert p_f3[0, :, 0].std() > prosody[0, :, 0].std()
+
+    # Variance compression with F2 pitch_range=0.95
+    p_f2 = TinyVocaZh.widen_pitch(prosody, frame_mask, 0.95)
+    assert torch.allclose(p_f2[0, :, 0].mean(), prosody[0, :, 0].mean(), atol=1e-5)
+    assert p_f2[0, :, 0].std() < prosody[0, :, 0].std()
+
+    # 2. pitch_wobble reproducibility and zero semitones
+    wobble_0 = TinyVocaZh.pitch_wobble((b, t), semitones=0.0, seed=42, device=torch.device("cpu"))
+    assert (wobble_0 == 0.0).all()
+
+    wobble_a = TinyVocaZh.pitch_wobble((b, t), semitones=0.5, seed=42, device=torch.device("cpu"))
+    wobble_b = TinyVocaZh.pitch_wobble((b, t), semitones=0.5, seed=42, device=torch.device("cpu"))
+    assert torch.allclose(wobble_a, wobble_b)
+
+    # 3. pause_gate smoothed window bounds in [0, 1]
+    phone_ones = torch.ones(1, 10, dtype=torch.bool)
+    gate_ones = model.pause_gate(phone_ones, torch.float32)
+    assert gate_ones.shape == (1, 10 * cfg.hop)
+    assert torch.allclose(gate_ones, torch.ones_like(gate_ones))
+
+    phone_zeros = torch.zeros(1, 10, dtype=torch.bool)
+    gate_zeros = model.pause_gate(phone_zeros, torch.float32)
+    assert torch.allclose(gate_zeros, torch.zeros_like(gate_zeros))
+
+    # 4. synthesize parameter range validation guards
+    tokens = torch.tensor([[1, 5, 2]])
+    stress = torch.tensor([[0, 1, 0]])
+    lengths = torch.tensor([3])
+    speakers = torch.tensor([0])
+
+    with pytest.raises(ValueError, match="speed must be between 0.25 and 4"):
+        model.synthesize(tokens, stress, lengths, speakers, speed=0.1)
+
+    with pytest.raises(ValueError, match="pitch_range between 0 and 3"):
+        model.synthesize(tokens, stress, lengths, speakers, pitch_range=4.0)
+
+    with pytest.raises(ValueError, match="pitch_shift finite"):
+        model.synthesize(tokens, stress, lengths, speakers, pitch_shift=float("nan"))
