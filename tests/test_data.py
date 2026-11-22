@@ -58,10 +58,20 @@ def test_collate_function():
         "prosody": torch.randn(8, 3),
         "pitch_trusted": torch.ones(8),
     }
+    item3 = {
+        "tokens": torch.tensor([1, 15, 2]),
+        "tones": torch.tensor([0, 4, 0]),
+        "durations": torch.tensor([1, 5, 1]),
+        "speaker": 2,
+        "wave": torch.randn(7 * 256),
+        "mel": torch.randn(7, 80),
+        "prosody": torch.randn(7, 3),
+        "pitch_trusted": torch.ones(7),
+    }
 
-    batch = collate([item1, item2])
-    assert batch["tokens"].shape == (2, 4)
-    assert batch["tones"].shape == (2, 4)
-    assert batch["token_lengths"].tolist() == [3, 4]
-    assert batch["frame_lengths"].tolist() == [6, 8]
-    assert batch["speakers"].tolist() == [0, 1]
+    batch = collate([item1, item2, item3])
+    assert batch["tokens"].shape == (3, 4)
+    assert batch["tones"].shape == (3, 4)
+    assert batch["token_lengths"].tolist() == [3, 4, 3]
+    assert batch["frame_lengths"].tolist() == [6, 8, 7]
+    assert batch["speakers"].tolist() == [0, 1, 2]
