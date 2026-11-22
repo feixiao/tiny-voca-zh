@@ -102,14 +102,21 @@ def test_bucket_sampler_speaker_balancing():
     assert b_next == b_restored
 
 def test_bucket_sampler_four_speaker_balancing():
-    # 4 speakers with heavy imbalance: F1=70, M1=10, F2=10, F3=10
+    # 4 speakers with heavy imbalance: F1=70, M1=10, F2=10, F3=10 and heterogeneous lengths
+    torch.manual_seed(123)
     speakers = ["F1"] * 70 + ["M1"] * 10 + ["F2"] * 10 + ["F3"] * 10
-    lengths = [20] * 100
-    sampler = BucketSampler(lengths, frame_budget=100, max_batch=10, seed=42, pool=200, speakers=speakers)
+    lengths = torch.randint(10, 50, (100,)).tolist()
+    frame_budget = 120
+    max_batch = 8
+    sampler = BucketSampler(lengths, frame_budget=frame_budget, max_batch=max_batch, seed=42, pool=256, speakers=speakers)
 
     sampled_counts = {"F1": 0, "M1": 0, "F2": 0, "F3": 0}
-    for _ in range(40):
+    for _ in range(50):
         batch = sampler.next()
+        assert len(batch) <= max_batch, f"Batch size {len(batch)} exceeded max_batch {max_batch}"
+        max_len = max(lengths[i] for i in batch)
+        if len(batch) > 1:
+            assert len(batch) * max_len <= frame_budget, f"Frame budget exceeded: {len(batch)} * {max_len} > {frame_budget}"
         for idx in batch:
             sampled_counts[speakers[idx]] += 1
 
@@ -118,6 +125,17 @@ def test_bucket_sampler_four_speaker_balancing():
     for spk, p in proportions.items():
         assert 0.15 <= p <= 0.35, f"Speaker {spk} proportion {p:.2%} outside expected ~25% balance range!"
 
+    # State serialization and determinism with multi-speaker sampler
+    saved_state = sampler.state()
+    b_next1 = sampler.next()
+    b_next2 = sampler.next()
+
+    sampler.load_state(saved_state)
+    b_restored1 = sampler.next()
+    b_restored2 = sampler.next()
+
+    assert b_next1 == b_restored1
+    assert b_next2 == b_restored2
 
 def test_collate_function():
     item1 = {
