@@ -56,3 +56,26 @@ def test_onnx_export_and_runtime(tmp_path):
     assert audio.shape[1] > 0
     assert np.isfinite(audio).all()
     assert durations.shape == tokens.shape
+
+    # Verify F2 (御姐) and F3 (少女) profiles through ONNX runtime
+    outputs_f2 = session.run(None, {
+        "tokens": tokens,
+        "stress": stress,
+        "voice": voice,
+        "speed": np.array([meta["voice_profiles"]["F2"]["speed"]], dtype=np.float32),
+        "pitch_shift": np.array([meta["voice_profiles"]["F2"]["pitch_shift"]], dtype=np.float32),
+        "pitch_range": np.array([meta["voice_profiles"]["F2"]["pitch_range"]], dtype=np.float32),
+    })
+    audio_f2, durations_f2 = outputs_f2
+    assert audio_f2.shape[0] == 1 and np.isfinite(audio_f2).all()
+
+    outputs_f3 = session.run(None, {
+        "tokens": tokens,
+        "stress": stress,
+        "voice": voice,
+        "speed": np.array([meta["voice_profiles"]["F3"]["speed"]], dtype=np.float32),
+        "pitch_shift": np.array([meta["voice_profiles"]["F3"]["pitch_shift"]], dtype=np.float32),
+        "pitch_range": np.array([meta["voice_profiles"]["F3"]["pitch_range"]], dtype=np.float32),
+    })
+    audio_f3, durations_f3 = outputs_f3
+    assert audio_f3.shape[0] == 1 and np.isfinite(audio_f3).all()
