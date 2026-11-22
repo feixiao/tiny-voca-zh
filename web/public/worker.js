@@ -304,7 +304,7 @@ onmessage = async (e) => {
   if (msg.type === "load") {
     await load();
   } else if (msg.type === "speak") {
-    const { id, text, voice, speed = 1.0, pitchShift = 0.0, pitchRange = 1.0 } = msg;
+    const { id, text, voice, speed = 1.0, pitchShift, pitchRange = 1.0 } = msg;
     const sents = splitSentences(text);
     // Voice index: 0 for F1 (female), 1 for M1 (male).
     // Note: F2/M2 are reserved for future datasets and fall back to F1/M1 with a console warning.
@@ -321,13 +321,15 @@ onmessage = async (e) => {
       console.warn("Voice F2 is not yet trained in current checkpoint; falling back to F1.");
       voiceIdx = 0;
     }
+    const defaultPitchShift = (voiceIdx === 1) ? -0.2 : 0.0;
+    const effectivePitchShift = (typeof pitchShift === "number") ? pitchShift : defaultPitchShift;
     let fullAudio = [];
     let totalSamples = 0;
     const startTime = performance.now();
 
     for (let i = 0; i < sents.length; i++) {
       const sent = sents[i];
-      const audio = await synthesizeSentence(sent, voiceIdx, speed, pitchShift, pitchRange);
+      const audio = await synthesizeSentence(sent, voiceIdx, speed, effectivePitchShift, pitchRange);
       if (audio && audio.length > 0) {
         fullAudio.push(audio);
         totalSamples += audio.length;

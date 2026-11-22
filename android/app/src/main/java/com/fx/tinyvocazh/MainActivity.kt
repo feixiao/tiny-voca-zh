@@ -112,9 +112,10 @@ class MainActivity : ComponentActivity() {
             val audioList = ArrayList<FloatArray>(sentences.size)
             var total = 0
             val t0 = System.nanoTime()
+            val defaultPitchShift = if (voiceIdx == 1) -0.2f else 0f
             for (s in sentences) {
                 if (!coroutineContext.isActive) break
-                val audio = e.synthesizeSentence(s, voiceIdx, speed, 0f, 1f) ?: continue
+                val audio = e.synthesizeSentence(s, voiceIdx, speed, defaultPitchShift, 1f) ?: continue
                 if (!coroutineContext.isActive) break
                 audioList.add(audio)
                 total += audio.size

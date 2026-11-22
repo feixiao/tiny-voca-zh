@@ -131,7 +131,7 @@
   const speedInput = document.getElementById("speed");
   const speedOutput = document.getElementById("speed-value");
 
-  let worker = new Worker("worker.js?v=40002");
+  let worker = new Worker("worker.js?v=40003");
   let audioCtx = null;
   let player = null;
   let currentRequestId = 0;
@@ -207,13 +207,16 @@
     speakBtn.textContent = "合成中…";
     statusEl.textContent = "正在逐句合成音频…";
 
+    const voice = getSelectedVoice();
+    const defaultPitchShift = (voice === "M1") ? -0.2 : 0.0;
+
     worker.postMessage({
       type: "speak",
       id: currentRequestId,
       text: text,
-      voice: getSelectedVoice(),
+      voice: voice,
       speed: parseFloat(speedInput.value),
-      pitchShift: 0.0,
+      pitchShift: defaultPitchShift,
       pitchRange: 1.0
     });
   });
