@@ -1,3 +1,4 @@
+import numpy as np
 import torch
 from tiny_voca_zh.config import Config
 import pytest
@@ -55,6 +56,18 @@ def test_speak_single_and_text():
     wave_f3, _, details_f3 = speak(model, "你好，世界！", voice="F3")
     assert torch.isfinite(wave_f3).all()
     assert wave_f3.abs().max().item() <= 0.99001
+
+    # Verify physical acoustic separation: F2 (御姐) has higher low-energy ratio and lower pitch than F3 (少女)
+    fft_f2 = torch.fft.rfft(wave_f2)
+    fft_f3 = torch.fft.rfft(wave_f3)
+    mid = min(fft_f2.shape[-1], fft_f3.shape[-1]) // 4
+    low_f2 = (fft_f2[:mid].abs().sum() / fft_f2.abs().sum().clamp_min(1e-6)).item()
+    low_f3 = (fft_f3[:mid].abs().sum() / fft_f3.abs().sum().clamp_min(1e-6)).item()
+    assert low_f2 > low_f3, f"F2 low-energy ratio ({low_f2:.3f}) should exceed F3 ({low_f3:.3f})"
+
+    f0_f2 = (cfg.pitch_reference_hz * torch.exp(details_f2["pitch"])).cpu().numpy()
+    f0_f3 = (cfg.pitch_reference_hz * torch.exp(details_f3["pitch"])).cpu().numpy()
+    assert np.median(f0_f2) < np.median(f0_f3), f"F2 pitch ({np.median(f0_f2):.1f}) should be lower than F3 ({np.median(f0_f3):.1f})"
 
     # Overridden timbre_tilt
     wave_custom, _, _ = speak(model, "你好，世界！", voice="F1", timbre_tilt=0.2)
