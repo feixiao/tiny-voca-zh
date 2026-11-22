@@ -140,5 +140,13 @@ class CharacterSwitchTest {
         assertEquals(f3, shaonvAlias)
         val miaAlias = TtsEngine.resolveVoice("mia")
         assertEquals(f3, miaAlias)
+
+        // M2 fallback to male speaker slot 1
+        val m2 = TtsEngine.resolveVoice("M2")
+        assertEquals(1, m2.voiceIdx)
+
+        // Unknown voice fallback to standard female F1
+        val unknown = TtsEngine.resolveVoice("UNKNOWN_SPEAKER")
+        assertEquals(f1, unknown)
     }
 }

@@ -222,6 +222,76 @@ def test_collate_function():
     assert batch["wave"][0, 6 * 256:].abs().sum().item() == 0.0
 
 
+def test_collate_with_extreme_padding_and_stress_tones_fallbacks():
+    from tiny_voca_zh.train import TrainingSystem
+
+    cfg = Config(speakers=("F1", "M1", "F2", "F3"))
+    system = TrainingSystem(cfg).train()
+
+    # 1. Short utterance (F2, 3 tokens, 4 frames) with only stress provided
+    short_item = {
+        "tokens": torch.tensor([1, 10, 2], dtype=torch.long),
+        "stress": torch.tensor([0, 2, 0], dtype=torch.long),
+        "durations": torch.tensor([1, 2, 1], dtype=torch.long),
+        "speaker": 2,  # F2
+        "wave": torch.randn(4 * cfg.hop),
+        "mel": torch.randn(4, cfg.n_mels),
+        "prosody": torch.zeros(4, 3),
+        "pitch_trusted": torch.ones(4),
+    }
+    short_item["prosody"][:, 1] = 1.0
+
+    # 2. Long utterance (F3, 20 tokens, 60 frames) with only tones provided
+    long_toks = [1] + [15] * 18 + [2]
+    long_durs = [2] + [3] * 18 + [4]
+    long_item = {
+        "tokens": torch.tensor(long_toks, dtype=torch.long),
+        "tones": torch.zeros(20, dtype=torch.long),
+        "durations": torch.tensor(long_durs, dtype=torch.long),
+        "speaker": 3,  # F3
+        "wave": torch.randn(60 * cfg.hop),
+        "mel": torch.randn(60, cfg.n_mels),
+        "prosody": torch.zeros(60, 3),
+        "pitch_trusted": torch.ones(60),
+    }
+    long_item["prosody"][:, 1] = 1.0
+
+    batch = collate([short_item, long_item])
+
+    # Shape invariants
+    assert batch["tokens"].shape == (2, 20)
+    assert batch["stress"].shape == (2, 20)
+    assert batch["tones"].shape == (2, 20)
+    assert batch["durations"].shape == (2, 20)
+    assert batch["mel"].shape == (2, 60, cfg.n_mels)
+    assert batch["prosody"].shape == (2, 60, 3)
+    assert batch["pitch_trusted"].shape == (2, 60)
+    assert batch["wave"].shape == (2, 60 * cfg.hop)
+    assert batch["speakers"].tolist() == [2, 3]
+    assert batch["token_lengths"].tolist() == [3, 20]
+    assert batch["frame_lengths"].tolist() == [4, 60]
+
+    # Fallback invariants: stress -> tones for short_item; tones -> stress for long_item
+    assert batch["tones"][0, :3].tolist() == [0, 2, 0]
+    assert batch["stress"][1, :].sum().item() == 0
+
+    # Zero-padding invariants across the 15x disparity boundary
+    assert batch["tokens"][0, 3:].abs().sum().item() == 0
+    assert batch["durations"][0, 3:].abs().sum().item() == 0
+    assert batch["mel"][0, 4:].abs().sum().item() == 0.0
+    assert batch["prosody"][0, 4:].abs().sum().item() == 0.0
+    assert batch["pitch_trusted"][0, 4:].abs().sum().item() == 0.0
+    assert batch["wave"][0, 4 * cfg.hop:].abs().sum().item() == 0.0
+
+    # Loss execution through full training system objective
+    loss, terms, _ = system.objective(batch, teacher_probability=0.5)
+    assert torch.isfinite(loss).item() and loss.item() > 0.0
+    for term_name in ("duration", "pause", "pitch", "voicing", "energy", "mel_head", "stft", "mel"):
+        assert term_name in terms
+        val = terms[term_name]
+        assert torch.isfinite(val).item() and val.item() >= 0.0
+
+
 def test_annotated_dataset_multi_speaker(tmp_path):
     feat_dir = tmp_path / "features"
     feat_dir.mkdir(parents=True, exist_ok=True)
