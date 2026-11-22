@@ -188,6 +188,36 @@ def test_phonetic_voicing_constraints():
     assert (prosody[..., 1][is_voiced] >= 2.0).all()
     assert (prosody[..., 1][is_unvoiced] <= -2.0).all()
 
+def test_widen_pitch_persona_dynamics():
+    prosody = torch.zeros(1, 10, 3)
+    prosody[0, :, 0] = torch.tensor([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0])
+    prosody[0, 2:8, 1] = 3.0  # frames 2..7 voiced
+    prosody[0, :2, 1] = -3.0
+    prosody[0, 8:, 1] = -3.0
+
+    frame_mask = torch.ones(1, 10, dtype=torch.bool)
+    frame_mask[0, 9] = False  # frame 9 masked
+
+    # 1. Pitch range 1.0 (identity)
+    res_1 = TinyVocaZh.widen_pitch(prosody, frame_mask, pitch_range=1.0)
+    assert torch.equal(res_1, prosody)
+
+    # 2. Young girl / 少女 (F3) dynamics with pitch_range=1.20
+    res_f3 = TinyVocaZh.widen_pitch(prosody, frame_mask, pitch_range=1.20)
+    voiced = (prosody[..., 1] > 0) & frame_mask
+    orig_voiced = prosody[..., 0][voiced]
+    f3_voiced = res_f3[..., 0][voiced]
+    assert torch.allclose(orig_voiced.mean(), f3_voiced.mean(), atol=1e-6), "Voiced mean pitch must be preserved"
+    assert abs(float(f3_voiced.std() / orig_voiced.std()) - 1.20) < 1e-4, "Pitch std must scale by 1.20 for F3"
+
+    # 3. Mature female / 御姐 (F2) dynamics with pitch_range=0.95
+    res_f2 = TinyVocaZh.widen_pitch(prosody, frame_mask, pitch_range=0.95)
+    f2_voiced = res_f2[..., 0][voiced]
+    assert torch.allclose(orig_voiced.mean(), f2_voiced.mean(), atol=1e-6), "Voiced mean pitch must be preserved"
+    assert abs(float(f2_voiced.std() / orig_voiced.std()) - 0.95) < 1e-4, "Pitch std must scale by 0.95 for F2"
+
+    # Masked frame remains zeroed
+    assert (res_f3[0, 9] == 0.0).all()
 
 def test_pause_gate_silences_non_phone_frames():
     torch.manual_seed(42)
