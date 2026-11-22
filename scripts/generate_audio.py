@@ -6,7 +6,7 @@ import soundfile as sf
 import torch
 
 from tiny_voca_zh.config import Config
-from tiny_voca_zh.infer import load_model, speak_text
+from tiny_voca_zh.infer import load_model, speak_text, AVAILABLE_VOICES
 from tiny_voca_zh.model import TinyVocaZh
 
 
@@ -15,7 +15,7 @@ def main():
     parser.add_argument("--text", type=str, required=True, help="Text to speak")
     parser.add_argument("--checkpoint", type=Path, default=None)
     parser.add_argument("--output", type=Path, default=Path("output.wav"))
-    parser.add_argument("--voice", type=str, default="F1", choices=["F1", "M1", "F2", "M2"])
+    parser.add_argument("--voice", type=str, default="F1", choices=list(AVAILABLE_VOICES))
     parser.add_argument("--speed", type=float, default=1.0)
     parser.add_argument("--pitch-shift", type=float, default=0.0)
     parser.add_argument("--pitch-range", type=float, default=1.0)
