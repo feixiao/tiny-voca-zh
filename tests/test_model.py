@@ -1115,6 +1115,42 @@ def test_model_dsp_and_transformer_primitives():
     assert mask[0].tolist() == [True, True, True, False, False, False]
     assert mask[1].tolist() == [True, True, True, True, True, False]
     assert mask[2].tolist() == [True, True, False, False, False, False]
+
+    # 6. Transformer Block, Stack, and Predictor masking invariants
+    from tiny_voca_zh.model import Attention, Block, Stack, Predictor
+    cfg = Config()
+    t_len = 8
+    b_lens = torch.tensor([5, 8])
+    b_mask = length_mask(b_lens, size=t_len)
+    b_table = rotary_table(t_len, cfg.channels // cfg.heads, b_mask.device)
+
+    # Attention padding masking
+    attn = Attention(cfg.channels, cfg.heads, dropout=0.0).eval()
+    feat_in = torch.randn(2, t_len, cfg.channels, requires_grad=True)
+    out_attn = attn(feat_in, b_mask, b_table)
+    assert out_attn.shape == (2, t_len, cfg.channels)
+
+    # Block residual masking
+    blk = Block(cfg).eval()
+    out_blk = blk(feat_in, b_mask, b_table)
+    assert out_blk.shape == (2, t_len, cfg.channels)
+    assert (out_blk[0, 5:] == 0.0).all(), "Padding steps in Block must be identically zero"
+
+    # Stack multi-layer masking
+    stack = Stack(cfg, layers=2).eval()
+    out_stack = stack(feat_in, b_mask)
+    assert out_stack.shape == (2, t_len, cfg.channels)
+    assert (out_stack[0, 5:] == 0.0).all(), "Padding steps in Stack must be identically zero"
+
+    # Predictor padding masking and gradient isolation
+    pred = Predictor(cfg, outputs=1).eval()
+    out_pred = pred(feat_in, b_mask)
+    assert out_pred.shape == (2, t_len, 1)
+    assert (out_pred[0, 5:] == 0.0).all(), "Padding steps in Predictor must be identically zero"
+
+    loss_valid = out_pred[0, :5].sum() + out_pred[1].sum()
+    loss_valid.backward()
+    assert (feat_in.grad[0, 5:] == 0.0).all(), "Padding steps must receive zero gradient"
 def test_source_filter_voicing_gate_and_crest_factor_reduction():
     from tiny_voca_zh.model import pulse_train, smooth_voiced_gate, SourceFilter
 

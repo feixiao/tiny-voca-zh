@@ -279,4 +279,37 @@ class CharacterSwitchTest {
         ui.statusText = "模型加载失败"
         assertEquals(UiPhase.Error, ui.phase)
     }
+
+    @Test
+    fun voicePersonaPitchHierarchyAndCaseInsensitiveAliases() {
+        val f1 = TtsEngine.resolveVoice("f1")
+        val m1 = TtsEngine.resolveVoice("m1")
+        val f2 = TtsEngine.resolveVoice("f2")
+        val f3 = TtsEngine.resolveVoice("f3")
+
+        // 1. Acoustic pitch shift hierarchy: F2 (御姐) < F1 (标准女声) < M1 (标准男声) < F3 (少女)
+        assertTrue("F2 pitch shift must be lowest (mature/deep)", f2.pitchShift < f1.pitchShift)
+        assertTrue("F1 pitch shift is below F3", f1.pitchShift < f3.pitchShift)
+        assertTrue("F3 pitch shift must be highest (young/bright)", f3.pitchShift > f1.pitchShift)
+
+        // 2. Dynamic pitch range: F2 (calm 0.95) < F1 (standard 1.0) < F3 (expressive 1.20)
+        assertEquals(0.95f, f2.pitchRange, 1e-4f)
+        assertEquals(1.0f, f1.pitchRange, 1e-4f)
+        assertEquals(1.20f, f3.pitchRange, 1e-4f)
+
+        // 3. Mixed casing and whitespace robustness
+        assertEquals(f2, TtsEngine.resolveVoice("  Vivian  "))
+        assertEquals(f2, TtsEngine.resolveVoice("yujie"))
+        assertEquals(f3, TtsEngine.resolveVoice("  Mia "))
+        assertEquals(f3, TtsEngine.resolveVoice("Shaonv"))
+        assertEquals(m1, TtsEngine.resolveVoice("Uncle_Fu"))
+        assertEquals(f1, TtsEngine.resolveVoice("Serena"))
+
+        // 4. Speaker slot assignment: female slots (0), male slots (1)
+        assertEquals(0, TtsEngine.resolveVoice("F1").voiceIdx)
+        assertEquals(0, TtsEngine.resolveVoice("F2").voiceIdx)
+        assertEquals(0, TtsEngine.resolveVoice("F3").voiceIdx)
+        assertEquals(1, TtsEngine.resolveVoice("M1").voiceIdx)
+        assertEquals(1, TtsEngine.resolveVoice("M2").voiceIdx)
+    }
 }
