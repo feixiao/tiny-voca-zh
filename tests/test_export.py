@@ -135,3 +135,33 @@ def test_onnx_runtime_trained_model_f2_f3_pitch_separation(tmp_path):
     assert 160.0 <= med_2 <= 210.0, f"Expected F2 ~185Hz, got {med_2:.1f}Hz"
     assert 250.0 <= med_3 <= 320.0, f"Expected F3 ~285Hz, got {med_3:.1f}Hz"
     assert med_3 > med_2 * 1.35, f"Expected F3 ({med_3:.1f}Hz) > 1.35 * F2 ({med_2:.1f}Hz)"
+def test_onnx_runtime_all_four_voices_synthesis(tmp_path):
+    import pytest
+    from tiny_voca_zh.infer import DEFAULT_WEIGHTS, load_model
+    if not DEFAULT_WEIGHTS.exists():
+        pytest.skip("Default weights not available")
+
+    model = load_model(DEFAULT_WEIGHTS, "cpu", check_frontend=False)
+    onnx_path = tmp_path / "model_4spk.onnx"
+    export(model, onnx_path)
+    meta = metadata(model)
+    session = ort.InferenceSession(str(onnx_path))
+
+    p = phonemize("你好，欢迎使用汉语超轻量级语音合成系统。")
+    tokens = np.array([p.ids], dtype=np.int64)
+    stress = np.array([p.stress], dtype=np.int64)
+
+    for spk in ("F1", "M1", "F2", "F3"):
+        prof = meta["voice_profiles"][spk]
+        voice_idx = 1 if prof["speaker_slot"] == "M1" else 0
+        audio, durs = session.run(None, {
+            "tokens": tokens,
+            "stress": stress,
+            "voice": np.array([voice_idx], dtype=np.int64),
+            "speed": np.array([prof["speed"]], dtype=np.float32),
+            "pitch_shift": np.array([prof["pitch_shift"]], dtype=np.float32),
+            "pitch_range": np.array([prof["pitch_range"]], dtype=np.float32),
+        })
+        assert audio.ndim == 2 and audio.shape[0] == 1 and audio.shape[1] > 0
+        assert np.isfinite(audio).all()
+        assert durs.shape == tokens.shape and np.all(durs >= 1)
