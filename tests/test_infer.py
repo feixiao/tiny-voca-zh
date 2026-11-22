@@ -148,6 +148,11 @@ def test_generate_audio_cli(tmp_path, monkeypatch):
     gen_main()
     assert out_wav.exists() and out_wav.stat().st_size > 1000
 
+    out_wav_f3 = tmp_path / "gen_shaonv.wav"
+    monkeypatch.setattr("sys.argv", ["generate_audio.py", "--text", "生成少女音频测试。", "--voice", "少女音", "--output", str(out_wav_f3)])
+    gen_main()
+    assert out_wav_f3.exists() and out_wav_f3.stat().st_size > 1000
+
 def test_evaluate_script_cli(tmp_path, monkeypatch):
     import json
     import sys
@@ -177,3 +182,20 @@ def test_evaluate_script_cli(tmp_path, monkeypatch):
     assert report["total_sentences"] == 2
     speakers = [item["speaker"] for item in report["items"]]
     assert "F2" in speakers and "F3" in speakers
+
+def test_quick_train_demo_cli(tmp_path, monkeypatch):
+    import sys
+    from pathlib import Path
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from scripts.quick_train_demo import main as demo_main
+    demo_ckpt = tmp_path / "demo.pt"
+    monkeypatch.setattr("sys.argv", [
+        "quick_train_demo.py",
+        "--steps", "1",
+        "--voices", "F1,M1,F2,F3",
+        "--output", str(demo_ckpt)
+    ])
+    demo_main()
+    assert demo_ckpt.exists() and demo_ckpt.stat().st_size > 1_000_000

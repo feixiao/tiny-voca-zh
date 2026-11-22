@@ -45,7 +45,7 @@ def main():
     parser.add_argument("--voices", type=str, default=None, help="Comma-separated speaker names, e.g. F1,M1,F2,F3")
     args = parser.parse_args()
 
-    speakers = tuple(v.strip().upper() for v in args.voices.split(",") if v.strip()) if args.voices else ("F1", "M1", "F2", "M2")
+    speakers = tuple(v.strip().upper() for v in args.voices.split(",") if v.strip()) if args.voices else ("F1", "M1", "F2", "F3")
     cfg = Config(speakers=speakers)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"Running quick training demo on {device} with speakers {cfg.speakers}...")
