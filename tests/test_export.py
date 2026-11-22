@@ -173,6 +173,50 @@ def test_onnx_runtime_all_four_voices_synthesis(tmp_path):
         assert audio.ndim == 2 and audio.shape[0] == 1 and audio.shape[1] > 0
         assert np.isfinite(audio).all()
         assert durs.shape == tokens.shape and np.all(durs >= 1)
+def test_onnx_runtime_multi_clause_and_duration_scaling(tmp_path):
+    import pytest
+    from tiny_voca_zh.infer import DEFAULT_WEIGHTS, load_model
+    from tiny_voca_zh.text import SYMBOL_TO_ID
+    if not DEFAULT_WEIGHTS.exists():
+        pytest.skip("Default weights not available")
+
+    model = load_model(DEFAULT_WEIGHTS, "cpu", check_frontend=False)
+    onnx_path = tmp_path / "model_multi_clause.onnx"
+    export(model, onnx_path)
+    meta = metadata(model)
+    session = ort.InferenceSession(str(onnx_path))
+
+    text = "职场如战场，决策需要理智与远见；保持沉稳，才是取胜之道！"
+    p = phonemize(text)
+    tokens = np.array([p.ids], dtype=np.int64)
+    stress = np.array([p.stress], dtype=np.int64)
+
+    punct_ids = {SYMBOL_TO_ID[s] for s in (",", ";", "!", "。", "；", "！") if s in SYMBOL_TO_ID}
+    punct_mask = np.isin(tokens[0], list(punct_ids))
+
+    dur_sums = {}
+    for spk in ("F1", "M1", "F2", "F3"):
+        prof = meta["voice_profiles"][spk]
+        voice_idx = 1 if prof["speaker_slot"] == "M1" else 0
+        audio, durs = session.run(None, {
+            "tokens": tokens,
+            "stress": stress,
+            "voice": np.array([voice_idx], dtype=np.int64),
+            "speed": np.array([prof["speed"]], dtype=np.float32),
+            "pitch_shift": np.array([prof["pitch_shift"]], dtype=np.float32),
+            "pitch_range": np.array([prof["pitch_range"]], dtype=np.float32),
+        })
+        assert audio.ndim == 2 and audio.shape[0] == 1
+        assert np.isfinite(audio).all()
+        # Conservation of frames to samples
+        assert audio.shape[1] == durs.sum() * model.config.hop
+        # Punctuation frames obey clamping
+        if punct_mask.any():
+            assert (durs[0, punct_mask] <= 80).all()
+        dur_sums[spk] = int(durs.sum())
+
+    # F3 (Mia, speed 1.03) speaks faster with fewer frames than F2 (Vivian, speed 0.985)
+    assert dur_sums["F3"] < dur_sums["F2"], f"Expected F3 ({dur_sums['F3']}) < F2 ({dur_sums['F2']})"
 
 def test_web_worker_alias_and_profile_synchronization():
     from tiny_voca_zh.infer import VOICE_PROFILES, VOICE_ALIASES
