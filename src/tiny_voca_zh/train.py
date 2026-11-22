@@ -143,13 +143,21 @@ def export_model(model, path, step, annotation=None):
 VALIDATION_SENTENCES = (
     ("F1", "你好，欢迎使用汉语超轻量级语音合成系统。"),
     ("M1", "今天天气真好，我们一起去公园散步吧。"),
+    ("F2", "海纳百川，有容乃大；壁立千仞，无欲则刚。"),
+    ("F3", "春江潮水连海平，海上明月共潮生。"),
 )
 
 
 @torch.no_grad()
 def evaluate_validation(system, val_dataset, device, max_batches=20):
     system.eval()
-    sampler = BucketSampler(val_dataset.lengths, frame_budget=1200, max_batch=16, seed=42)
+    sampler = BucketSampler(
+        val_dataset.lengths,
+        frame_budget=1200,
+        max_batch=16,
+        seed=42,
+        speakers=getattr(val_dataset, "speakers", None)
+    )
     val_terms = defaultdict(float)
     count = 0
     total_batches = min(max_batches, max(1, len(val_dataset) // 8))
@@ -238,7 +246,13 @@ def main():
     # Datasets
     train_dataset = AnnotatedDataset(args.train, cfg)
     print(f"Loaded training dataset: {len(train_dataset)} utterances")
-    sampler = BucketSampler(train_dataset.lengths, frame_budget=args.frame_budget, max_batch=args.max_batch, seed=args.seed)
+    sampler = BucketSampler(
+        train_dataset.lengths,
+        frame_budget=args.frame_budget,
+        max_batch=args.max_batch,
+        seed=args.seed,
+        speakers=getattr(train_dataset, "speakers", None)
+    )
 
     val_dataset = None
     if args.validation and args.validation.exists():

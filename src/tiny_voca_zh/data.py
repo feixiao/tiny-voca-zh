@@ -52,6 +52,7 @@ class AnnotatedDataset:
             raise ValueError("empty dataset manifest")
 
         self.lengths = [r["frames"] for r in self.rows]
+        self.speakers = [r.get("speaker", "F1") for r in self.rows]
         self._cache = {} if cache else None
         self.voiced_vowels = voiced_vowels
 
@@ -119,19 +120,41 @@ def collate(items, device="cpu"):
 
 
 class BucketSampler:
-    """Random batches of similar length under a frame budget."""
+    """Random batches of similar length under a frame budget with optional speaker balancing."""
 
-    def __init__(self, lengths, frame_budget, max_batch, seed, pool=256):
+    def __init__(self, lengths, frame_budget, max_batch, seed, pool=256, speakers=None):
         self.lengths, self.frame_budget, self.max_batch, self.pool = lengths, frame_budget, max_batch, pool
         self.generator = torch.Generator().manual_seed(seed)
         self.pending = []
+        self.speakers = speakers
+        if speakers is not None and len(speakers) == len(lengths):
+            spk_counts = {}
+            for s in speakers:
+                spk_counts[s] = spk_counts.get(s, 0) + 1
+            if len(spk_counts) > 1:
+                weights = torch.tensor([1.0 / spk_counts[s] for s in speakers], dtype=torch.float)
+                self.sampling_weights = weights / weights.sum()
+            else:
+                self.sampling_weights = None
+        else:
+            self.sampling_weights = None
 
     def next(self):
         if not self.pending:
-            indices = sorted(
-                torch.randint(len(self.lengths), (self.pool,), generator=self.generator).tolist(),
-                key=lambda i: self.lengths[i]
-            )
+            if self.sampling_weights is not None:
+                pool_indices = torch.multinomial(
+                    self.sampling_weights,
+                    num_samples=self.pool,
+                    replacement=True,
+                    generator=self.generator
+                ).tolist()
+            else:
+                pool_indices = torch.randint(
+                    len(self.lengths),
+                    (self.pool,),
+                    generator=self.generator
+                ).tolist()
+            indices = sorted(pool_indices, key=lambda i: self.lengths[i])
             batches, current = [], []
             for index in indices:
                 if current and (len(current) == self.max_batch or (len(current) + 1) * self.lengths[index] > self.frame_budget):
@@ -141,7 +164,6 @@ class BucketSampler:
             batches.append(current)
             self.pending = [batches[i] for i in torch.randperm(len(batches), generator=self.generator).tolist()]
         return self.pending.pop()
-
     def state(self):
         return {"generator": self.generator.get_state(), "pending": [list(b) for b in self.pending]}
 

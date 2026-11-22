@@ -39,6 +39,32 @@ def test_bucket_sampler():
     b3 = sampler.next()
     assert b2 == b3
 
+def test_bucket_sampler_speaker_balancing():
+    # 90 items of F1 and 10 items of F2 (9:1 imbalance)
+    speakers = ["F1"] * 90 + ["F2"] * 10
+    lengths = [20] * 100
+    sampler = BucketSampler(lengths, frame_budget=100, max_batch=10, seed=42, pool=200, speakers=speakers)
+    assert sampler.sampling_weights is not None
+
+    sampled_spks = []
+    for _ in range(20):
+        batch = sampler.next()
+        for idx in batch:
+            sampled_spks.append(speakers[idx])
+
+    f1_count = sampled_spks.count("F1")
+    f2_count = sampled_spks.count("F2")
+    # Balanced sampling should bring 9:1 imbalance close to 1:1 (~40% - 60% F2)
+    f2_ratio = f2_count / (f1_count + f2_count)
+    assert 0.35 <= f2_ratio <= 0.65, f"Expected balanced F2 ratio ~0.50, got {f2_ratio:.2%}"
+
+    # Check reproducibility with state saving
+    state = sampler.state()
+    b_next = sampler.next()
+    sampler.load_state(state)
+    b_restored = sampler.next()
+    assert b_next == b_restored
+
 
 def test_collate_function():
     item1 = {
