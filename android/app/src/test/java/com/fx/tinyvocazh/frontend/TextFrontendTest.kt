@@ -214,5 +214,17 @@ class TextFrontendTest {
         assertEquals("十", TextFrontend.numToChinese(10L))
         assertEquals("十四", TextFrontend.numToChinese(14L))
         assertEquals("一百一十", TextFrontend.numToChinese(110L))
+
+        // 4. Large number section representation and zero-padding
+        assertEquals("零", TextFrontend.numToChinese(0L))
+        assertEquals("一百", TextFrontend.numToChinese(100L))
+        assertEquals("一百零五", TextFrontend.numToChinese(105L))
+        assertEquals("一千零五", TextFrontend.numToChinese(1005L))
+        assertEquals("一亿", TextFrontend.numToChinese(100000000L))
+
+        // 5. normalizePunct conversion for book titles, brackets, and caesura
+        assertEquals("\"红楼梦\"", TextFrontend.normalizePunct("《红楼梦》"))
+        assertEquals("(重要通知)", TextFrontend.normalizePunct("【重要通知】"))
+        assertEquals("春,夏,秋,冬", TextFrontend.normalizePunct("春、夏、秋、冬"))
     }
 }
