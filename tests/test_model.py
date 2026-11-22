@@ -1,3 +1,4 @@
+import pytest
 import torch
 from tiny_voca_zh.config import Config
 from tiny_voca_zh.model import TinyVocaZh, pulse_train, filtered, cepstrum_response, smooth_voiced_gate
@@ -89,6 +90,36 @@ def test_model_synthesize():
     wave_tilt, _, info_tilt = model.synthesize(tokens, stress, lengths, speakers, timbre_tilt=0.35)
     assert torch.isfinite(wave_tilt).all()
     assert "pitch" in info_tilt
+
+def test_model_synthesize_all_speakers_and_batching():
+    cfg = Config()
+    model = TinyVocaZh(cfg).eval()
+
+    p = phonemize("测试多发音人与批量合成。")
+    tokens_single = torch.tensor([p.ids])
+    stress_single = torch.tensor([p.stress])
+    lengths_single = torch.tensor([len(p)])
+
+    for spk_id, spk_name in enumerate(cfg.speakers):
+        speakers = torch.tensor([spk_id])
+        wave, wave_len, info = model.synthesize(tokens_single, stress_single, lengths_single, speakers)
+        assert wave.ndim == 2 and wave.shape[0] == 1
+        assert wave_len.item() > 0
+        assert torch.isfinite(wave).all()
+
+    b = len(cfg.speakers)
+    tokens_batch = tokens_single.repeat(b, 1)
+    stress_batch = stress_single.repeat(b, 1)
+    lengths_batch = lengths_single.repeat(b)
+    speakers_batch = torch.arange(b)
+
+    waves_batch, lens_batch, info_batch = model.synthesize(tokens_batch, stress_batch, lengths_batch, speakers_batch)
+    assert waves_batch.shape[0] == b
+    assert lens_batch.shape[0] == b
+    assert torch.isfinite(waves_batch).all()
+
+    with pytest.raises(Exception):
+        model.synthesize(tokens_single, stress_single, lengths_single, torch.tensor([b]))
 
 def test_phonetic_voicing_constraints():
     cfg = Config()
