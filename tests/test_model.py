@@ -910,3 +910,43 @@ def test_training_validation_and_listening_samples(tmp_path):
         audio, sr = sf.read(str(wav_file))
         assert sr == cfg.sample_rate
         assert len(audio) > 0
+def test_spectral_loss_invariants_and_training_schedules():
+    from tiny_voca_zh.losses import (
+        masked_mean, mel_filterbank, SpectralLoss
+    )
+    from tiny_voca_zh.train import masked_std, teacher_probability
+
+    # 1. masked_mean and masked_std
+    val = torch.tensor([[1.0, 2.0, 3.0, 100.0]])
+    mask = torch.tensor([[1.0, 1.0, 1.0, 0.0]])
+    m_mean = masked_mean(val, mask)
+    m_std = masked_std(val, mask)
+    assert abs(m_mean.item() - 2.0) < 1e-5
+    assert abs(m_std.item() - (2.0 / 3.0) ** 0.5) < 1e-4
+
+    # 2. teacher_probability schedule
+    assert teacher_probability(0, hold=1000, ramp=5000, final=0.2) == 1.0
+    assert teacher_probability(500, hold=1000, ramp=5000, final=0.2) == 1.0
+    p_mid = teacher_probability(3500, hold=1000, ramp=5000, final=0.2)
+    assert abs(p_mid - 0.6) < 1e-5
+    assert teacher_probability(6000, hold=1000, ramp=5000, final=0.2) == 0.2
+    assert teacher_probability(10000, hold=1000, ramp=5000, final=0.2) == 0.2
+
+    # 3. mel_filterbank dimensions and non-negativity
+    fb = mel_filterbank(sample_rate=24000, fft=1024, n_mels=80)
+    assert fb.shape == (80, 513)
+    assert (fb >= 0).all()
+
+    # 4. SpectralLoss identity and positive definiteness
+    spectral = SpectralLoss(24000)
+    wave = torch.sin(torch.linspace(0, 100, 48000)).unsqueeze(0)
+    lengths = torch.tensor([48000])
+
+    stft_0, mel_0 = spectral(wave, wave, lengths)
+    assert stft_0.item() < 1e-4
+    assert mel_0.item() < 1e-4
+
+    wave_diff = wave + torch.randn_like(wave) * 0.5
+    stft_pos, mel_pos = spectral(wave_diff, wave, lengths)
+    assert stft_pos.item() > 0.5
+    assert mel_pos.item() > 0.5
