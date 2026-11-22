@@ -26,6 +26,24 @@ def test_finished_punctuation():
     assert finished("太棒了！") == "太棒了！"
     assert finished("好的，") == "好的，"
 
+def test_split_long_clause():
+    # Clause with commas
+    c1 = "职场如战场，决策需要理智与远见，沉稳取胜。"
+    res1 = split_long_clause(c1)
+    assert res1 == ["职场如战场，", "决策需要理智与远见，", "沉稳取胜。"]
+
+    # Clause with dash
+    c2 = "坚持信念——绝不放弃。"
+    res2 = split_long_clause(c2)
+    assert res2 == ["坚持信念——", "绝不放弃。"]
+
+    # Continuous clause bisecting
+    c3 = "一二三四五六七八"
+    res3 = split_long_clause(c3)
+    assert res3 == ["一二三四", "五六七八"]
+
+    # Single character clause
+    assert split_long_clause("好") == ["好"]
 
 def test_limit_peak():
     # Wave under 0.99
