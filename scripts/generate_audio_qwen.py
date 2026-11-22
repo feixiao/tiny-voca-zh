@@ -91,8 +91,11 @@ def main():
     parser.add_argument("--batch-size", type=int, default=16, help="Batch size for audio generation (default: 16)")
     parser.add_argument("--asr-workers", type=int, default=4, help="Worker threads for concurrent ASR screening (default: 4)")
     parser.add_argument("--seed", type=int, default=20261116)
+    parser.add_argument("--voices", type=str, default="F1,M1", help="Comma-separated voices to generate (e.g. F1,M1 or F1,M1,F2,F3)")
     parser.add_argument("--speaker-f1", type=str, default="serena", help="Qwen3-TTS speaker for F1 (default: serena)")
     parser.add_argument("--speaker-m1", type=str, default="uncle_fu", help="Qwen3-TTS speaker for M1 (default: uncle_fu)")
+    parser.add_argument("--speaker-f2", type=str, default="vivian", help="Qwen3-TTS speaker for F2 御姐 (default: vivian)")
+    parser.add_argument("--speaker-f3", type=str, default="mia", help="Qwen3-TTS speaker for F3 少女 (default: mia)")
     parser.add_argument("--max-attempts", type=int, default=1, help="Max generation attempts per clip (default: 1)")
     args = parser.parse_args()
 
@@ -112,8 +115,7 @@ def main():
     if args.limit:
         rows = rows[:args.limit]
 
-    # Two voices: F1 (female) and M1 (male)
-    voices = ("F1", "M1")
+    voices = tuple(v.strip().upper() for v in args.voices.split(",") if v.strip())
     jobs = [{"id": f"{row['id']}_{v}", "voice": v, "row": row} for row in rows for v in voices]
 
     print(f"Total jobs to process: {len(jobs)} ({len(rows)} texts x {len(voices)} voices)")
@@ -175,7 +177,13 @@ def main():
             from tiny_voca_zh.tn import normalize_numbers
             import zhconv
             batch_texts = [normalize_numbers(zhconv.convert(j["row"]["text"], "zh-cn")) for j in batch]
-            batch_speakers = [args.speaker_f1 if j["voice"] == "F1" else args.speaker_m1 for j in batch]
+            speaker_map = {
+                "F1": args.speaker_f1,
+                "M1": args.speaker_m1,
+                "F2": args.speaker_f2,
+                "F3": args.speaker_f3,
+            }
+            batch_speakers = [speaker_map.get(j["voice"], args.speaker_f1) for j in batch]
 
             try:
                 waves, rate = model.generate_custom_voice(
