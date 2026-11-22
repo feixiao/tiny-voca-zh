@@ -267,9 +267,9 @@ def test_corpus_generation_phoneme_coverage():
         sys.path.insert(0, repo_root)
     from scripts.build_text_zh import generate_chinese_sentences
 
-    sentences = generate_chinese_sentences(count=50, seed=20261122)
-    assert len(sentences) == 50
-    assert len({s["text"] for s in sentences}) == 50
+    sentences = generate_chinese_sentences(count=80, seed=20261122)
+    assert len(sentences) == 80
+    assert len({s["text"] for s in sentences}) == 80
 
     all_tokens = set()
     for s in sentences:
@@ -277,9 +277,33 @@ def test_corpus_generation_phoneme_coverage():
         assert len(p.ids) > 0
         all_tokens.update(p.tokens)
 
-    for common_sym in ["b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "h", "j", "q", "x", "zh", "ch", "sh", "r", "z", "c", "s", "a", "o", "e", "i", "u", "v"]:
-        assert common_sym in all_tokens, f"Expected {common_sym} in generated corpus tokens"
+    # 1. All 23 Mandarin initials strictly covered
+    from tiny_voca_zh.text import INITIALS
+    missing_inits = set(INITIALS) - all_tokens
+    assert not missing_inits, f"Missing initials in generated corpus: {missing_inits}"
 
+    # 2. Key reachable finals (monophthongs, diphthongs, nasals, apical vowels, er) covered
+    key_finals = [
+        "a", "o", "e", "i", "u", "v",
+        "ai", "ei", "ao", "ou",
+        "ia", "ie", "iao", "iu",
+        "ua", "uo", "uai", "ui",
+        "an", "en", "ang", "eng", "ong",
+        "ian", "in", "iang", "ing", "iong",
+        "uan", "un", "uang",
+        "er", "ir", "iz"
+    ]
+    missing_finals = set(key_finals) - all_tokens
+    assert not missing_finals, f"Missing key finals in generated corpus: {missing_finals}"
+
+    # 3. Split distribution (90% train, 5% validation, 5% test)
+    splits = [s["split"] for s in sentences]
+    train_ratio = splits.count("train") / len(splits)
+    val_ratio = splits.count("validation") / len(splits)
+    test_ratio = splits.count("test") / len(splits)
+    assert abs(train_ratio - 0.90) <= 0.05
+    assert abs(val_ratio - 0.05) <= 0.02
+    assert abs(test_ratio - 0.05) <= 0.02
 def test_persona_sample_dialogue_phonemization():
     from tiny_voca_zh.text import UNK
 
