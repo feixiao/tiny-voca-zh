@@ -94,6 +94,22 @@ def test_smooth_voiced_gate():
     diffs = gate[0, 1:] - gate[0, :-1]
     assert diffs.abs().max().item() <= (1.0 / hop) + 1e-6
 
+    # Batched multi-speaker voicing patterns
+    voiced_batch = torch.tensor([
+        [0.0, 1.0, 1.0, 0.0],  # F1: centered voicing
+        [1.0, 1.0, 1.0, 1.0],  # M1: continuous voiced
+        [0.0, 0.0, 0.0, 0.0],  # F2: unvoiced/silent
+        [0.0, 0.5, 1.0, 0.5],  # F3: smooth crescendo/decrescendo
+    ])
+    gate_batch = smooth_voiced_gate(voiced_batch, hop)
+    assert gate_batch.shape == (4, 4 * hop)
+    assert torch.isfinite(gate_batch).all()
+    assert (gate_batch >= 0.0).all() and (gate_batch <= 1.0).all()
+    assert (gate_batch[1] == 1.0).all(), "Continuous voiced row must stay 1.0"
+    assert (gate_batch[2] == 0.0).all(), "Silent row must stay 0.0"
+    diffs_b = gate_batch[:, 1:] - gate_batch[:, :-1]
+    assert diffs_b.abs().max().item() <= (1.0 / hop) + 1e-6
+
 
 def test_vocoder_synthesis():
     cfg = Config()
