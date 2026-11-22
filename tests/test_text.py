@@ -475,3 +475,48 @@ def test_traditional_chinese_conversion_and_extended_normalization():
     assert num_to_chinese_int(100000000) == "一亿"
     assert normalize_numbers("￥50") == "五十元"
     assert normalize_numbers("120.50元") == "一百二十点五零元"
+
+
+def test_pinyin_split_apical_vowels_and_phonemized_invariants():
+    from tiny_voca_zh.g2p import split_pinyin
+    from tiny_voca_zh.text import phonemize, UNK, SYMBOL_TO_ID
+
+    # 1. split_pinyin edge cases: empty, neutral tone with 0 or missing digit
+    assert split_pinyin("") == ("", "", 0)
+    assert split_pinyin("de") == ("d", "e", 5)
+    assert split_pinyin("ma0") == ("m", "a", 5)
+
+    # 2. Medials and initial w / y expansions
+    assert split_pinyin("wen4") == ("w", "en", 4)
+    assert split_pinyin("yue4") == ("y", "ve", 4)
+
+    # 3. Apical vowels (舌尖元音): zhi/chi/shi/ri -> ir; zi/ci/si -> iz
+    assert split_pinyin("zhi1") == ("zh", "ir", 1)
+    assert split_pinyin("chi2") == ("ch", "ir", 2)
+    assert split_pinyin("shi4") == ("sh", "ir", 4)
+    assert split_pinyin("ri4") == ("r", "ir", 4)
+    assert split_pinyin("zi3") == ("z", "iz", 3)
+    assert split_pinyin("ci2") == ("c", "iz", 2)
+    assert split_pinyin("si4") == ("s", "iz", 4)
+
+    # 4. Umlauts with l, n, j, q, x
+    assert split_pinyin("lü4") == ("l", "v", 4)
+    assert split_pinyin("nü3") == ("n", "v", 3)
+    assert split_pinyin("ju1") == ("j", "v", 1)
+    assert split_pinyin("qu4") == ("q", "v", 4)
+    assert split_pinyin("xue2") == ("x", "ve", 2)
+    assert split_pinyin("quan1") == ("q", "van", 1)
+    assert split_pinyin("xun2") == ("x", "vn", 2)
+
+    # 5. Compound finals: iu (iou), ui (uei), un (uen)
+    assert split_pinyin("liu4") == ("l", "iu", 4)
+    assert split_pinyin("gui3") == ("g", "ui", 3)
+    assert split_pinyin("lun2") == ("l", "un", 2)
+
+    # 6. Phonemized container properties and invariant lengths
+    p = phonemize("你好！")
+    assert len(p) == len(p.tokens) == len(p.ids) == len(p.stress) == len(p.tones)
+    assert p.stress == p.tones
+    assert p.tokens[0] == "<bos>" and p.tokens[-1] == "<eos>"
+    assert p.ids[0] == SYMBOL_TO_ID["<bos>"] and p.ids[-1] == SYMBOL_TO_ID["<eos>"]
+    assert p.stress[0] == 0 and p.stress[-1] == 0
