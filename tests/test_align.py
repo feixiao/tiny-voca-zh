@@ -444,3 +444,32 @@ def test_quality_probe_rejection_criteria_and_alignment_conservation():
     assert len(durs_fallback) == len(mismatched_tokens)
     assert sum(durs_fallback) == 40
     assert all(d >= 1 for d in durs_fallback)
+def test_align_multi_clause_complex_punctuation_and_signal_conservation():
+    cfg = Config()
+
+    # 1. Short sentence with terminal punctuation
+    text_short = "好的。"
+    p_short = phonemize(text_short)
+    audio_short = np.random.randn(25 * cfg.hop).astype(np.float32)
+    durs_short = align_audio_durations(audio_short, cfg.sample_rate, cfg.hop, list(p_short.tokens), text_short)
+    assert len(durs_short) == len(p_short.tokens)
+    assert sum(durs_short) == 25
+    assert all(d >= 1 for d in durs_short)
+    qc_short = quality_probe(durs_short, list(p_short.tokens), max_one_frame_ratio=0.25)
+    assert qc_short.passed is True
+
+    # 2. Multi-clause sentence with mixed punctuation (comma, semicolon, period)
+    text_multi = "第一部分完成，继续前行；胜利在望。"
+    p_multi = phonemize(text_multi)
+    total_frames = 120
+    audio_multi = np.random.randn(total_frames * cfg.hop).astype(np.float32)
+    durs_multi = align_audio_durations(audio_multi, cfg.sample_rate, cfg.hop, list(p_multi.tokens), text_multi)
+    assert len(durs_multi) == len(p_multi.tokens)
+    assert sum(durs_multi) == total_frames
+    assert all(d >= 1 for d in durs_multi)
+    qc_multi = quality_probe(durs_multi, list(p_multi.tokens))
+    assert qc_multi.passed is True
+
+    # 3. Leading and trailing silence allocation
+    assert durs_multi[0] >= 1
+    assert durs_multi[-1] >= 1
