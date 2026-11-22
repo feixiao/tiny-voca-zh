@@ -187,3 +187,27 @@ def test_web_worker_alias_and_profile_synchronization():
         prof = VOICE_PROFILES[spk]
         ps_str = f"{prof['pitch_shift']:.4f}"
         assert ps_str in content, f"Pitch shift {ps_str} for {spk} must be in worker.js"
+
+def test_multi_platform_config_profile_synchronization():
+    import json
+    from tiny_voca_zh.infer import VOICE_PROFILES, AVAILABLE_VOICES
+    root = Path(__file__).resolve().parent.parent
+    config_files = [
+        root / "weights" / "tiny-voca-zh.json",
+        root / "web" / "public" / "assets" / "config.json",
+        root / "android" / "app" / "src" / "main" / "assets" / "config.json",
+    ]
+
+    for cfg_path in config_files:
+        assert cfg_path.exists(), f"Configuration file {cfg_path} must exist"
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        assert "available_voices" in data
+        for spk in AVAILABLE_VOICES:
+            assert spk in data["available_voices"], f"{spk} missing from available_voices in {cfg_path}"
+            assert spk in data["voice_profiles"], f"{spk} missing from voice_profiles in {cfg_path}"
+            p_disk = data["voice_profiles"][spk]
+            p_py = VOICE_PROFILES[spk]
+            assert abs(p_disk["pitch_shift"] - p_py["pitch_shift"]) < 1e-4, f"Pitch shift mismatch for {spk} in {cfg_path}"
+            assert abs(p_disk["speed"] - p_py["speed"]) < 1e-4, f"Speed mismatch for {spk} in {cfg_path}"
+            assert abs(p_disk["pitch_range"] - p_py["pitch_range"]) < 1e-4, f"Pitch range mismatch for {spk} in {cfg_path}"
+            assert abs(p_disk.get("timbre_tilt", 0.0) - p_py.get("timbre_tilt", 0.0)) < 1e-4, f"Timbre tilt mismatch for {spk} in {cfg_path}"
