@@ -279,27 +279,46 @@ def test_annotated_dataset_multi_speaker(tmp_path):
     assert dataset_default[3]["speaker"] == 0  # F3 fallback to slot 0
 def test_journal_and_atomic_file_operations(tmp_path):
     import hashlib
+    import pytest
     from tiny_voca_zh.journal import (
         file_hash, json_safe, recover, append as j_append, atomic_json as j_atomic_json
     )
     from tiny_voca_zh.data import append as d_append, atomic_json as d_atomic_json
 
-    # 1. json_safe serialization
+    # 1. json_safe serialization with primitive, float, binary, memoryview, dict, and list
     assert json_safe(123) == 123
+    assert json_safe("tiny-voca") == "tiny-voca"
+    assert json_safe(True) is True
+    assert json_safe(None) is None
     assert json_safe(float("inf")) == "inf"
+    assert json_safe(float("nan")) == "nan"
     assert json_safe(b"tiny-voca")["binary_bytes"] == 9
+    assert json_safe(bytearray(b"bytearray_test"))["binary_bytes"] == 14
+    mv = memoryview(b"acoustic_features")
+    assert json_safe(mv)["binary_bytes"] == 17
     assert json_safe({"spk": ["F1", "M1", "F2", "F3"]}) == {"spk": ["F1", "M1", "F2", "F3"]}
+
+    with pytest.raises(TypeError, match="unsupported provenance type"):
+        json_safe(object())
 
     # 2. file_hash
     test_file = tmp_path / "hash_test.bin"
     test_file.write_bytes(b"tiny-voca-zh-acoustic-manifest")
     assert file_hash(test_file) == hashlib.sha256(b"tiny-voca-zh-acoustic-manifest").hexdigest()
 
-    # 3. Crash-recovery on truncated JSONL tails
+    # 3. Crash-recovery on non-existent, empty, and truncated JSONL tails
+    assert recover(tmp_path / "non_existent.jsonl") == []
+
+    empty_journal = tmp_path / "empty.jsonl"
+    empty_journal.touch()
+    assert recover(empty_journal) == []
+
     journal_path = tmp_path / "journal.jsonl"
     with journal_path.open("a", encoding="utf-8") as f:
         j_append(f, {"step": 1, "loss": 0.42})
         j_append(f, {"step": 2, "loss": 0.35})
+        with pytest.raises(ValueError):
+            j_append(f, {"val": float("nan")})
 
     # Simulate an abrupt crash writing half a record without trailing LF
     with journal_path.open("ab") as f:
@@ -315,9 +334,12 @@ def test_journal_and_atomic_file_operations(tmp_path):
         cleaned_lines = [line.strip() for line in f if line.strip()]
         assert len(cleaned_lines) == 2
 
-    # 4. Atomic JSON persistence in data.py and journal.py
+    # 4. Atomic JSON persistence in data.py and journal.py with overwrite
     data_meta = tmp_path / "data_meta.json"
     journal_meta = tmp_path / "journal_meta.json"
+    d_atomic_json(data_meta, {"status": "init", "voices": 2})
+    j_atomic_json(journal_meta, {"status": "init", "voices": 2})
+    # Atomic overwrite
     d_atomic_json(data_meta, {"status": "ok", "voices": 4})
     j_atomic_json(journal_meta, {"status": "ok", "voices": 4})
     assert json.loads(data_meta.read_text(encoding="utf-8")) == {"status": "ok", "voices": 4}
