@@ -1502,3 +1502,126 @@ def test_verify_training_gate_asr_floor_verification(tmp_path):
     res_fail = json.loads(rep_fail.read_text(encoding="utf-8"))
     assert res_fail["passed"] is False
     assert res_fail["checks"]["teacher_floor_le_max"] is False
+
+
+def test_verify_training_gate_alignment_audit(tmp_path):
+    import sys
+    import types
+    from unittest.mock import patch
+    from tiny_voca_zh.config import Config
+    from tiny_voca_zh.asr import ASRBackend, ASRResult
+
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from scripts.verify_training import cmd_alignment
+
+    cfg = Config()
+    feat_dir = tmp_path / "features"
+    feat_dir.mkdir()
+    ann_dir = tmp_path / "annotations"
+    ann_dir.mkdir()
+
+    # Create dummy .pt feature file (40 frames)
+    pt_file = feat_dir / "s0.pt"
+    pros = np.zeros((40, 3), dtype=np.float32)
+    pros[:, 1] = 1.0
+    pros[:, 2] = -4.0
+    # frames 14..18: genuine low-energy pause
+    pros[14:18, 2] = -10.0
+    pros[14:18, 1] = 0.0
+
+    torch.save({
+        "wave": torch.zeros(40 * cfg.hop),
+        "mel": torch.zeros(40, cfg.n_mels),
+        "prosody": torch.from_numpy(pros),
+    }, pt_file)
+
+    ann_row = {
+        "id": "zh_001_F1",
+        "path": "s0.pt",
+        "speaker": "F1",
+        "text": "你，好。",
+        "tokens_text": ["<bos>", "n", "i", ",", "h", "ao", "<eos>"],
+        "durations": [1, 6, 7, 4, 10, 11, 1],
+        "frames": 40,
+    }
+    (ann_dir / "train.jsonl").write_text(json.dumps(ann_row) + "\n", encoding="utf-8")
+    (ann_dir / "validation.jsonl").write_text("", encoding="utf-8")
+    (ann_dir / "test.jsonl").write_text("", encoding="utf-8")
+    (ann_dir / "train.rejected.jsonl").write_text("", encoding="utf-8")
+    (ann_dir / "validation.rejected.jsonl").write_text("", encoding="utf-8")
+    (ann_dir / "test.rejected.jsonl").write_text("", encoding="utf-8")
+
+    class MockASRModel:
+        pass
+
+    mock_backend = ASRBackend("mock", MockASRModel(), "mock")
+
+    def mock_transcribe_pass(backend, wave, sample_rate=24000):
+        if len(wave) == 40 * cfg.hop:
+            return ASRResult("你好", backend="mock")
+        elif len(wave) == 16 * cfg.hop:
+            return ASRResult("你", backend="mock")
+        elif len(wave) == 24 * cfg.hop:
+            return ASRResult("好", backend="mock")
+        return ASRResult("", backend="mock")
+
+    rep_pass = tmp_path / "report_align_pass.json"
+    listen_dir = tmp_path / "listen"
+    args_pass = types.SimpleNamespace(
+        annotations=ann_dir,
+        features=feat_dir,
+        manifest=None,
+        asr_backend="mock",
+        clause_limit=10,
+        sample_count=1,
+        listen_dir=listen_dir,
+        output=rep_pass,
+        f0_limit=10,
+        max_f0_error=0.15,
+    )
+
+    with patch("scripts.verify_training.load_asr", return_value=mock_backend), \
+         patch("scripts.verify_training.transcribe_asr", side_effect=mock_transcribe_pass):
+        ret_pass = cmd_alignment(args_pass)
+
+    assert ret_pass == 0
+    res_pass = json.loads(rep_pass.read_text(encoding="utf-8"))
+    assert res_pass["passed"] is True
+    assert res_pass["checks"]["clause_cer_diff_le_0.05"] is True
+    assert res_pass["checks"]["punct_above_p30_le_0.05"] is True
+    assert (listen_dir / "zh_001_F1_full.wav").exists()
+    assert (listen_dir / "zh_001_F1_slices.json").exists()
+
+    # 2. Rejection case: loud energy during punctuation pause
+    pros_loud = pros.copy()
+    pros_loud[14:18, 2] = +2.0  # Loud energy during pause token!
+    torch.save({
+        "wave": torch.zeros(40 * cfg.hop),
+        "mel": torch.zeros(40, cfg.n_mels),
+        "prosody": torch.from_numpy(pros_loud),
+    }, pt_file)
+
+    rep_fail = tmp_path / "report_align_fail.json"
+    args_fail = types.SimpleNamespace(
+        annotations=ann_dir,
+        features=feat_dir,
+        manifest=None,
+        asr_backend="mock",
+        clause_limit=10,
+        sample_count=1,
+        listen_dir=None,
+        output=rep_fail,
+        f0_limit=10,
+        max_f0_error=0.15,
+    )
+
+    with patch("scripts.verify_training.load_asr", return_value=mock_backend), \
+         patch("scripts.verify_training.transcribe_asr", side_effect=mock_transcribe_pass):
+        ret_fail = cmd_alignment(args_fail)
+
+    assert ret_fail == 1
+    res_fail = json.loads(rep_fail.read_text(encoding="utf-8"))
+    assert res_fail["passed"] is False
+    assert res_fail["checks"]["punct_above_p30_le_0.05"] is False
