@@ -638,3 +638,53 @@ def test_speak_details_pitch_linearity_and_hop_conservation():
     w_tilt_neg, _, _ = speak(model, sample_text, voice="F3", timbre_tilt=-0.4, seed=777)
     assert w_tilt_pos.abs().max().item() <= 0.99001
     assert w_tilt_neg.abs().max().item() <= 0.99001
+
+
+def test_finished_and_clause_splitting_boundary_invariants():
+    from tiny_voca_zh.infer import finished, split_long_clause, sentences, speak
+    from tiny_voca_zh.config import Config
+    from tiny_voca_zh.model import TinyVocaZh
+
+    # 1. finished() whitespace and already-punctuated invariants
+    assert finished("") == ""
+    assert finished("   \n\t  ") == "   \n\t  "
+    for punct in ("。", "！", "？", "；", "，", "……", "—", "!", "?", ";", ","):
+        assert finished(f"句子结尾测试{punct}") == f"句子结尾测试{punct}"
+
+    # 2. finished() quotes and bracket enclosures
+    assert finished("“你好！”") == "“你好！”"
+    assert finished("“你好”") == "“你好”。"
+    assert finished("《红楼梦》") == "《红楼梦》。"
+    assert finished("（测试说明）") == "（测试说明）。"
+    assert finished("【重要通知】") == "【重要通知】。"
+    assert finished("他说：“去吧。”") == "他说：“去吧。”"
+    assert finished("他说：“去吧”") == "他说：“去吧”。"
+    assert finished("汉语超轻量级语音合成系统") == "汉语超轻量级语音合成系统。"
+
+    # 3. split_long_clause() single-character and bisection fallbacks
+    assert split_long_clause("") == [""]
+    assert split_long_clause("啊") == ["啊"]
+    assert split_long_clause("一二三四五六") == ["一二三", "四五六"]
+    assert split_long_clause("一二三四五") == ["一二", "三四五"]
+
+    # 4. split_long_clause() delimiter clusters and varied punctuation
+    assert split_long_clause("春，夏，秋，冬") == ["春，", "夏，", "秋，", "冬"]
+    assert split_long_clause("春、、夏、、秋、、冬") == ["春、、", "夏、、", "秋、、", "冬"]
+    assert split_long_clause("角色：御姐— Vivian") == ["角色：", "御姐—", "Vivian"]
+
+    # 5. sentences() dialogue and consecutive punctuation runs
+    dialogue = "他说：“天气真好。”她回答：“是的！”"
+    assert sentences(dialogue) == ["他说：“天气真好。”", "她回答：“是的！”"]
+    assert sentences("真的吗？？？太棒了！！！") == ["真的吗？？？", "太棒了！！！"]
+    assert sentences("   \n\t  ") == []
+    assert sentences("。！？……") == []
+
+    # 6. End-to-end speak with quoted text across F2 and F3 personas
+    cfg = Config()
+    model = TinyVocaZh(cfg).eval()
+    for v in ("F2", "F3"):
+        wave, phonemes, details = speak(model, "他说：“决策务必谨慎！”", voice=v, seed=42)
+        assert wave.ndim == 1 and wave.shape[0] > 0
+        assert torch.isfinite(wave).all()
+        assert wave.abs().max().item() <= 0.99001
+        assert details["durations"].sum().item() * cfg.hop == len(wave)
