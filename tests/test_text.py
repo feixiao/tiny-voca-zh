@@ -27,6 +27,20 @@ def test_symbols_inventory():
     assert "iz" in SYMBOL_TO_ID
     assert "er" in SYMBOL_TO_ID
 
+    from tiny_voca_zh.text import (
+        SPECIALS, PUNCTUATION, INITIALS, FINALS,
+        PHONE_IDS, VOWEL_IDS, CONSONANT_IDS
+    )
+    assert len(SPECIALS) == 5
+    assert len(PUNCTUATION) == 12
+    assert len(INITIALS) == 23
+    assert len(FINALS) == 40
+    assert len(PHONE_IDS) == 63
+    assert len(VOWEL_IDS) == 40
+    assert len(CONSONANT_IDS) == 23
+    assert VOWEL_IDS.isdisjoint(CONSONANT_IDS)
+    assert (VOWEL_IDS | CONSONANT_IDS) == PHONE_IDS
+
 def test_frontend_fingerprint_and_identity():
     ident = frontend_identity()
     assert ident["language"] == "zh"
