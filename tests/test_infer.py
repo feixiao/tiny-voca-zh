@@ -117,6 +117,24 @@ def test_speak_single_and_text():
     assert full_wave_f3.ndim == 1
     assert torch.isfinite(full_wave_f3).all()
 
+    # Long paragraph with dialogue quotes and colon clauses across F2 and F3
+    para = "她说：“你好呀，欢迎来到开源世界！”他回答：“非常感谢！”会议纪要：项目进展良好，下周上线。"
+    para_f2, utts_dia_f2 = speak_text(model, para, voice="F2")
+    para_f3, utts_dia_f3 = speak_text(model, para, voice="F3")
+    assert len(utts_dia_f2) == 3 and len(utts_dia_f3) == 3
+    assert para_f2.ndim == 1 and torch.isfinite(para_f2).all()
+    assert para_f3.ndim == 1 and torch.isfinite(para_f3).all()
+    assert para_f2.abs().max().item() <= 0.99001
+    assert para_f3.abs().max().item() <= 0.99001
+
+    # Automatic clause splitting when token length exceeds max_tokens - 10
+    cfg_small = Config(max_tokens=25)
+    model_small = TinyVocaZh(cfg_small).eval()
+    clause_text = "职场如战场，决策需要理智与远见，沉稳取胜。"
+    clause_wave, clause_utts = speak_text(model_small, clause_text, voice="F2")
+    assert len(clause_utts) == 3
+    assert clause_wave.ndim == 1 and torch.isfinite(clause_wave).all()
+
 def test_resolve_speaker_and_restrictions():
     cfg = Config()
     model = TinyVocaZh(cfg).eval()
