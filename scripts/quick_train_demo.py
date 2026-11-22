@@ -1,9 +1,9 @@
 """Quick demonstration of synthetic training loop and checkpoint export for tiny-voca-zh."""
 
+import argparse
 import os
 from pathlib import Path
 import torch
-
 from tiny_voca_zh.config import Config
 from tiny_voca_zh.data import collate
 from tiny_voca_zh.losses import Discriminators
@@ -39,9 +39,16 @@ def make_dummy_batch(cfg: Config, texts, speaker_id=None):
 
 
 def main():
-    cfg = Config()
+    parser = argparse.ArgumentParser(description="Quick demonstration of synthetic training loop and checkpoint export")
+    parser.add_argument("--steps", type=int, default=5, help="Number of training steps")
+    parser.add_argument("--output", type=Path, default=Path("weights/demo_checkpoint.pt"), help="Output checkpoint path")
+    parser.add_argument("--voices", type=str, default=None, help="Comma-separated speaker names, e.g. F1,M1,F2,F3")
+    args = parser.parse_args()
+
+    speakers = tuple(v.strip().upper() for v in args.voices.split(",") if v.strip()) if args.voices else ("F1", "M1", "F2", "M2")
+    cfg = Config(speakers=speakers)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    print(f"Running quick training demo on {device}...")
+    print(f"Running quick training demo on {device} with speakers {cfg.speakers}...")
 
     system = TrainingSystem(cfg).to(device)
     critics = Discriminators().to(device)
@@ -52,7 +59,8 @@ def main():
     texts = [
         "你好，欢迎使用 tiny-voca-zh！",
         "超轻量级汉语语音合成模型。",
-        "这是一个完全开源的中文端到端语音项目。"
+        "这是一个完全开源的中文端到端语音项目。",
+        "支持成熟御姐音与清脆少女音多发音人。"
     ]
 
     batch = make_dummy_batch(cfg, texts).copy()
@@ -60,19 +68,17 @@ def main():
         if isinstance(batch[k], torch.Tensor):
             batch[k] = batch[k].to(device)
 
-    print("Running 5 training steps...")
-    for step in range(1, 6):
+    print(f"Running {args.steps} training steps...")
+    for step in range(1, args.steps + 1):
         optimizer.zero_grad()
         loss, terms, aux = system.objective(batch, teacher_probability=1.0)
         loss.backward()
         optimizer.step()
         print(f"Step {step}: Total Loss = {loss.item():.4f}, Duration Loss = {terms['duration'].item():.4f}, Spectral Loss = {terms['mel'].item():.4f}")
 
-    out_ckpt = Path("weights/demo_checkpoint.pt")
-    out_ckpt.parent.mkdir(parents=True, exist_ok=True)
-    export_model(system.model, out_ckpt, step=5)
-    print(f"Exported demo checkpoint to {out_ckpt} ({out_ckpt.stat().st_size / 1e6:.1f} MB)")
-
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    export_model(system.model, args.output, step=args.steps)
+    print(f"Exported demo checkpoint to {args.output} ({args.output.stat().st_size / 1e6:.1f} MB)")
 
 if __name__ == "__main__":
     main()

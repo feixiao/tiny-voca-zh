@@ -274,3 +274,33 @@ def test_predict_durations_clamps_punctuation():
     durs = model.predict_durations(hidden, mask, tokens, speed=1.0, max_punct_frames=15)
     comma_idx = 1
     assert durs[0, comma_idx] <= 15
+
+
+def test_quick_train_demo_cli(tmp_path, monkeypatch):
+    import sys
+    from pathlib import Path
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from scripts.quick_train_demo import main as demo_main
+
+    out_ckpt = tmp_path / "test_demo.pt"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "quick_train_demo",
+            "--steps", "2",
+            "--output", str(out_ckpt),
+            "--voices", "F1,M1,F2,F3",
+        ],
+    )
+    demo_main()
+    assert out_ckpt.exists()
+    assert out_ckpt.stat().st_size > 1_000_000
+
+    ckpt = torch.load(out_ckpt, map_location="cpu", weights_only=True)
+    assert "model" in ckpt
+    assert "config" in ckpt
+    assert tuple(ckpt["config"]["speakers"]) == ("F1", "M1", "F2", "F3")
+    assert ckpt["model"]["voices.weight"].shape[0] == 4
