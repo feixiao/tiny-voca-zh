@@ -1,6 +1,6 @@
 import torch
 from tiny_voca_zh.config import Config
-from tiny_voca_zh.model import TinyVocaZh, pulse_train, filtered, cepstrum_response
+from tiny_voca_zh.model import TinyVocaZh, pulse_train, filtered, cepstrum_response, smooth_voiced_gate
 from tiny_voca_zh.text import SYMBOL_TO_ID, phonemize
 from tiny_voca_zh.warm_start import LEGACY_IPA_SOURCES, apply_legacy_warm_start, set_vocoder_trainable
 from tiny_voca_zh.train import TrainingSystem
@@ -16,9 +16,31 @@ def test_model_parameters():
 
 def test_pulse_train():
     f0 = torch.tensor([[150.0, 160.0, 170.0, 180.0]])
-    wave = pulse_train(f0, sample_rate=24000, hop=256)
+    # 1. Schroeder phase pulse train
+    wave = pulse_train(f0, sample_rate=24000, hop=256, limit=0.22, schroeder=True)
     assert wave.shape == (1, 4 * 256)
     assert torch.isfinite(wave).all()
+    rms = wave.pow(2).mean().sqrt()
+    crest = wave.abs().max() / rms
+    assert crest < 4.0  # Schroeder phase eliminates Dirac spike (crest ~3 vs old ~12)
+    assert 0.8 < wave.pow(2).mean() < 1.2  # Unit power
+
+    # 2. Dirac spike fallback
+    wave_dirac = pulse_train(f0, sample_rate=24000, hop=256, limit=0.47, schroeder=False)
+    assert wave_dirac.shape == (1, 4 * 256)
+    assert torch.isfinite(wave_dirac).all()
+
+
+def test_smooth_voiced_gate():
+    voiced = torch.tensor([[0.0, 1.0, 1.0, 0.0]])
+    hop = 256
+    gate = smooth_voiced_gate(voiced, hop)
+    assert gate.shape == (1, 4 * hop)
+    assert torch.isfinite(gate).all()
+    assert (gate >= 0.0).all() and (gate <= 1.0).all()
+    # Unvoiced start should be near 0, voiced center should be 1
+    assert gate[0, 0] == 0.0
+    assert gate[0, 2 * hop] == 1.0
 
 
 def test_vocoder_synthesis():
@@ -28,10 +50,16 @@ def test_vocoder_synthesis():
     lengths = torch.tensor([frames])
     hidden = torch.randn(1, frames, cfg.channels)
     f0 = torch.full((1, frames), 200.0)
+    # Test without voiced gate
     wave = model.vocoder(hidden, f0, lengths)
     assert wave.shape == (1, frames * cfg.hop)
     assert torch.isfinite(wave).all()
 
+    # Test with voiced gate
+    voiced = torch.tensor([[0.0, 1.0, 1.0, 1.0, 0.0, 0.0]])
+    wave_gated = model.vocoder(hidden, f0, lengths, voiced=voiced)
+    assert wave_gated.shape == (1, frames * cfg.hop)
+    assert torch.isfinite(wave_gated).all()
 
 def test_model_synthesize():
     cfg = Config()
@@ -168,7 +196,7 @@ def test_vocoder_uses_target_pitch_during_training():
             self.hop = hop
             self.f0 = None
 
-        def forward(self, hidden, f0, lengths, noise=None, phase=None):
+        def forward(self, hidden, f0, lengths, noise=None, phase=None, **kwargs):
             self.f0 = f0.detach().clone()
             return hidden[..., 0].repeat_interleave(self.hop, dim=1) * 0
 

@@ -81,6 +81,9 @@ class Exportable(nn.Module):
             self.register_buffer(f"{name}_envelope", (window.double() ** 2).float()[None, None].contiguous(), persistent=False)
         self.register_buffer("ramp", torch.arange(c.hop, dtype=torch.float32) / c.hop, persistent=False)
         self.phase_steps = 1 << 24
+        k = torch.arange(1, getattr(c, "max_harmonics", 64) + 1, dtype=torch.float32)
+        self.register_buffer("harmonic_k", k, persistent=False)
+        self.register_buffer("schroeder_phi", math.pi * k * (k - 1) / 32.0, persistent=False)
 
     def _filter(self, source, real, imaginary, name, fft, hop):
         samples = source.shape[1]
@@ -112,15 +115,28 @@ class Exportable(nn.Module):
         cycles = within + start[:, :, None]
         theta = (2 * math.pi * (cycles - torch.floor(cycles))).reshape(1, -1)
         frequency = frequency.reshape(1, -1)
-        harmonics = (c.harmonic_limit * c.sample_rate / frequency).clamp_min(1.0)
-        whole = torch.floor(harmonics)
-        denominator = 2 * torch.sin(theta / 2)
-        tiny = denominator.abs() < 1e-6
-        core = torch.where(tiny, whole, torch.sin((whole + 0.5) * theta) / torch.where(tiny, torch.ones_like(denominator), denominator) - 0.5)
-        wave = core + (harmonics - whole) * torch.cos((whole + 1) * theta)
-        return wave * torch.sqrt(2.0 / harmonics)
+        if not getattr(c, "schroeder_phase", True):
+            harmonics = (c.harmonic_limit * c.sample_rate / frequency).clamp_min(1.0)
+            whole = torch.floor(harmonics)
+            denominator = 2 * torch.sin(theta / 2)
+            tiny = denominator.abs() < 1e-6
+            core = torch.where(tiny, whole, torch.sin((whole + 0.5) * theta) / torch.where(tiny, torch.ones_like(denominator), denominator) - 0.5)
+            wave = core + (harmonics - whole) * torch.cos((whole + 1) * theta)
+            return wave * torch.sqrt(2.0 / harmonics)
 
-    def _vocoder(self, hidden, f0, total, noise):
+        h_freq = frequency.unsqueeze(-1) * self.harmonic_k
+        cutoff = c.harmonic_limit * c.sample_rate
+        amp = ((cutoff - h_freq) / (0.25 * cutoff)).clamp(0.0, 1.0)
+        harmonics_phase = theta.unsqueeze(-1) * self.harmonic_k + self.schroeder_phi
+        wave = (amp * torch.cos(harmonics_phase)).sum(-1)
+        power = (0.5 * (amp ** 2).sum(-1)).clamp_min(1e-6)
+        return wave / torch.sqrt(power)
+
+    def _smooth_voiced_gate(self, voiced):
+        c = self.model.config
+        return F.interpolate(voiced[:, None, :], size=voiced.shape[-1] * c.hop, mode="linear", align_corners=False)[:, 0].clamp(0.0, 1.0)
+
+    def _vocoder(self, hidden, f0, total, noise, voiced=None):
         c = self.model.config
         v = self.model.vocoder
         last = total - 1
@@ -147,6 +163,8 @@ class Exportable(nn.Module):
         noise_real, noise_imaginary = self._response(shape, self.noise_real, self.noise_imaginary)
 
         pulses = self._pulses(f0)
+        if voiced is not None:
+            pulses = pulses * self._smooth_voiced_gate(voiced)
         if noise is None:
             noise = torch.randn_like(pulses)
         else:
@@ -202,7 +220,7 @@ class Exportable(nn.Module):
             noise = torch.randn(1, c.hop * total, device=acoustic.device, dtype=acoustic.dtype)
         else:
             noise = noise.index_select(1, torch.arange(c.hop * total, device=acoustic.device))
-        wave = self._vocoder(acoustic, f0, total, noise * gate) * gate
+        wave = self._vocoder(acoustic, f0, total, noise * gate, voiced=voiced) * gate
         return wave, durations
 
 

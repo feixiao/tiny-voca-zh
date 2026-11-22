@@ -44,7 +44,9 @@ class Config:
     cep_causal: int = 80
     cep_anti: int = 16
     noise_cep: int = 32
-    harmonic_limit: float = 0.47
+    harmonic_limit: float = 0.22
+    max_harmonics: int = 64
+    schroeder_phase: bool = True
     max_tokens: int = 512
     max_frames: int = 3000
     mel_mean: float = -5.0

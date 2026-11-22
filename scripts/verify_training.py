@@ -597,7 +597,7 @@ def _synthesize_mode(model: TinyVocaZh, item: dict, mode: str) -> np.ndarray:
     ) & frame_mask
     gate = model.pause_gate(phone, hidden.dtype)
     noise = torch.randn(1, int(frame_lengths[0]) * c.hop, generator=torch.Generator().manual_seed(0))
-    wave = model.vocoder(acoustic, model.frequency(pitch_log), frame_lengths, noise=noise * gate) * gate
+    wave = model.vocoder(acoustic, model.frequency(pitch_log), frame_lengths, noise=noise * gate, voiced=condition[..., 1]) * gate
     return limit_peak(wave[0, : int(frame_lengths[0]) * c.hop]).cpu().numpy().astype(np.float32)
 
 

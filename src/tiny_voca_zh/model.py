@@ -115,7 +115,7 @@ class Predictor(nn.Module):
         return self.out(x) * mask[..., None]
 
 
-def pulse_train(f0, sample_rate, hop, limit=0.47, phase=None):
+def pulse_train(f0, sample_rate, hop, limit=0.22, phase=None, max_harmonics=64, schroeder=True):
     """Band-limited pulse train [B, T*hop] with unit power for f0 [B, T] in Hz."""
     frames = f0.shape[1]
     calc_dtype = torch.float32 if f0.device.type == "mps" else torch.float64
@@ -128,18 +128,36 @@ def pulse_train(f0, sample_rate, hop, limit=0.47, phase=None):
     theta = 2 * math.pi * torch.cumsum(frequency / sample_rate, dim=1)
     if phase is not None:
         theta = theta + phase.to(calc_dtype)[:, None]
-    theta = torch.remainder(theta, 2 * math.pi)
-    harmonics = (limit * sample_rate / frequency).clamp_min(1.0)
-    whole = torch.floor(harmonics)
-    denominator = 2 * torch.sin(theta / 2)
-    tiny = denominator.abs() < 1e-7
-    core = torch.where(
-        tiny,
-        whole,
-        torch.sin((whole + 0.5) * theta) / torch.where(tiny, torch.ones_like(denominator), denominator) - 0.5
-    )
-    wave = core + (harmonics - whole) * torch.cos((whole + 1) * theta)
-    return (wave * torch.sqrt(2.0 / harmonics)).float()
+    if not schroeder:
+        theta = torch.remainder(theta, 2 * math.pi)
+        harmonics = (limit * sample_rate / frequency).clamp_min(1.0)
+        whole = torch.floor(harmonics)
+        denominator = 2 * torch.sin(theta / 2)
+        tiny = denominator.abs() < 1e-7
+        core = torch.where(
+            tiny,
+            whole,
+            torch.sin((whole + 0.5) * theta) / torch.where(tiny, torch.ones_like(denominator), denominator) - 0.5
+        )
+        wave = core + (harmonics - whole) * torch.cos((whole + 1) * theta)
+        return (wave * torch.sqrt(2.0 / harmonics)).float()
+
+    k = torch.arange(1, max_harmonics + 1, device=f0.device, dtype=calc_dtype)
+    h_freq = frequency.unsqueeze(-1) * k
+    cutoff = limit * sample_rate
+    amp = ((cutoff - h_freq) / (0.25 * cutoff)).clamp(0.0, 1.0)
+    phi = math.pi * k * (k - 1) / 32.0
+    wave = (amp * torch.cos(theta.unsqueeze(-1) * k + phi)).sum(-1)
+    power = (0.5 * (amp ** 2).sum(-1)).clamp_min(1e-6)
+    return (wave / torch.sqrt(power)).float()
+
+
+def smooth_voiced_gate(voiced, hop):
+    """Linearly interpolate frame-level voiced confidence [B, T] to sample-level gate [B, T*hop]."""
+    if voiced.ndim == 2:
+        voiced = voiced[:, None, :]
+    gate = F.interpolate(voiced.float(), size=voiced.shape[-1] * hop, mode="linear", align_corners=False)
+    return gate[:, 0].clamp(0.0, 1.0)
 
 
 def filtered(source, response, fft, hop, window):
@@ -199,7 +217,7 @@ class SourceFilter(nn.Module):
     def _shape(source, response, fft, hop, window):
         return filtered(F.pad(source, (0, fft // 2)), response, fft, hop, window)[:, :source.shape[-1]]
 
-    def forward(self, hidden, f0, lengths, noise=None, phase=None):
+    def forward(self, hidden, f0, lengths, noise=None, phase=None, voiced=None):
         c = self.config
         frames = hidden.shape[1]
         samples = frames * c.hop
@@ -226,7 +244,18 @@ class SourceFilter(nn.Module):
             noise_response = cepstrum_response(shape, None, c.noise_fft)
 
             f0 = f0.float().gather(1, torch.minimum(torch.arange(frames, device=f0.device)[None], last))
-            pulses = pulse_train(f0, c.sample_rate, c.hop, c.harmonic_limit, phase) * audible
+            pulses = pulse_train(
+                f0,
+                c.sample_rate,
+                c.hop,
+                limit=c.harmonic_limit,
+                phase=phase,
+                max_harmonics=getattr(c, "max_harmonics", 64),
+                schroeder=getattr(c, "schroeder_phase", True),
+            ) * audible
+            if voiced is not None:
+                voiced_aligned = voiced.float().gather(1, torch.minimum(torch.arange(frames, device=voiced.device)[None], last))
+                pulses = pulses * smooth_voiced_gate(voiced_aligned, c.hop)
             if noise is None:
                 noise = torch.randn(hidden.shape[0], samples, device=hidden.device)
             wave = (self._shape(pulses, harmonic_response, c.synth_fft, c.synth_hop, self.synth_window)
@@ -412,7 +441,8 @@ class TinyVocaZh(nn.Module):
             pitch = pitch + self.pitch_wobble(pitch.shape, pitch_jitter, seed, pitch.device)
 
         gate = self.pause_gate(phone, hidden.dtype)
-        wave = self.vocoder(acoustic, self.frequency(pitch), frame_lengths, noise=noise.to(hidden.device) * gate) * gate
+        voiced = (prosody[..., 1] > 0).float()
+        wave = self.vocoder(acoustic, self.frequency(pitch), frame_lengths, noise=noise.to(hidden.device) * gate, voiced=voiced) * gate
         return wave, frame_lengths * self.config.hop, {
             "durations": durations,
             "prosody": prosody,
