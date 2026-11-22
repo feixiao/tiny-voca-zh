@@ -561,3 +561,55 @@ def test_generate_audio_qwen_screening_multi_speaker(monkeypatch):
     res_short = gen_module._screen_single_clip(job_f2, short_wave, rate, asr_good, 0.05)
     assert res_short["status"] == "rejected"
     assert "duration_out_of_range" in res_short["reasons"]
+def test_eval_ckpt_by_speaker_four_personas(tmp_path):
+    from tiny_voca_zh.model import TinyVocaZh
+    from tiny_voca_zh.text import phonemize
+    from scripts.verify_training import _eval_ckpt_by_speaker
+
+    cfg = Config(speakers=("F1", "M1", "F2", "F3"))
+    model = TinyVocaZh(cfg)
+    ckpt_path = tmp_path / "model.pt"
+    torch.save({"config": cfg.to_dict(), "model": model.state_dict(), "step": 100}, ckpt_path)
+
+    feat_dir = tmp_path / "features"
+    feat_dir.mkdir(parents=True)
+    val_file = tmp_path / "validation.jsonl"
+
+    speakers = ["F1", "M1", "F2", "F3"]
+    rows = []
+    p = phonemize("你好，测试四个发音人评估。")
+    frames = 30
+    for spk in speakers:
+        cid = f"test_{spk}"
+        durations = [1] * len(p.ids)
+        durations[1] = frames - len(p.ids) + 1
+
+        mel = torch.randn(frames, cfg.n_mels)
+        prosody = torch.zeros(frames, 3)
+        prosody[:, 1] = 1.0  # voiced
+        wave = torch.randn(frames * cfg.hop)
+        torch.save({"mel": mel, "prosody": prosody, "wave": wave}, feat_dir / f"{cid}.pt")
+
+        rows.append({
+            "id": cid,
+            "path": f"{cid}.pt",
+            "speaker": spk,
+            "tokens": p.ids,
+            "stress": p.stress,
+            "durations": durations,
+            "frames": frames,
+        })
+
+    with val_file.open("w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+    res = _eval_ckpt_by_speaker(ckpt_path, val_file, feat_dir)
+    assert "all" in res and "by_speaker" in res
+    assert set(res["by_speaker"].keys()) == {"F1", "M1", "F2", "F3"}
+    for spk in ("F1", "M1", "F2", "F3"):
+        spk_metrics = res["by_speaker"][spk]
+        assert "mel" in spk_metrics and isinstance(spk_metrics["mel"], float)
+        assert "duration_length_error" in spk_metrics
+        assert "pitch_error_semitones" in spk_metrics
+        assert "voicing_accuracy" in spk_metrics
