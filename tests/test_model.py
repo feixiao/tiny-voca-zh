@@ -570,6 +570,73 @@ def test_spectral_loss_and_discriminators():
     assert torch.isfinite(d_loss) and d_loss.item() > 0.0
     assert torch.isfinite(adv_loss) and adv_loss.item() > 0.0
     assert torch.isfinite(fm_loss) and fm_loss.item() > 0.0
+def test_losses_and_discriminators_multi_persona():
+    from tiny_voca_zh.infer import speak
+    from tiny_voca_zh.losses import (
+        SpectralLoss, Discriminators, discriminator_loss, generator_gan_loss
+    )
+
+    torch.manual_seed(42)
+    cfg = Config()
+    model = TinyVocaZh(cfg).eval()
+    spec_loss = SpectralLoss(sample_rate=cfg.sample_rate)
+    disc = Discriminators().eval()
+
+    text = "汉语超轻量级语音合成系统测试。"
+    voices = ["F1", "M1", "F2", "F3"]
+    waves = {}
+    for v in voices:
+        w, _, _ = speak(model, text, voice=v)
+        waves[v] = w
+        assert torch.isfinite(w).all()
+        assert w.abs().max().item() <= 0.99001
+
+    # STFT & Mel distance between F2 (御姐) and F3 (少女)
+    min_f2_f3 = min(len(waves["F2"]), len(waves["F3"]))
+    w_f2 = waves["F2"][:min_f2_f3].unsqueeze(0)
+    w_f3 = waves["F3"][:min_f2_f3].unsqueeze(0)
+    lens_f2_f3 = torch.tensor([min_f2_f3])
+
+    stft_f2_f3, mel_f2_f3 = spec_loss(w_f2, w_f3, lens_f2_f3)
+    assert stft_f2_f3.item() > 0.5, f"F2 vs F3 STFT loss too small: {stft_f2_f3.item()}"
+    assert mel_f2_f3.item() > 0.3, f"F2 vs F3 Mel loss too small: {mel_f2_f3.item()}"
+
+    # STFT & Mel distance between F2 and F1, F3 and F1
+    min_f2_f1 = min(len(waves["F2"]), len(waves["F1"]))
+    stft_f2_f1, mel_f2_f1 = spec_loss(waves["F2"][:min_f2_f1].unsqueeze(0), waves["F1"][:min_f2_f1].unsqueeze(0), torch.tensor([min_f2_f1]))
+    assert stft_f2_f1.item() > 0.2 and mel_f2_f1.item() > 0.1
+
+    min_f3_f1 = min(len(waves["F3"]), len(waves["F1"]))
+    stft_f3_f1, mel_f3_f1 = spec_loss(waves["F3"][:min_f3_f1].unsqueeze(0), waves["F1"][:min_f3_f1].unsqueeze(0), torch.tensor([min_f3_f1]))
+    assert stft_f3_f1.item() > 0.2 and mel_f3_f1.item() > 0.1
+
+    # Discriminators across all 4 personas
+    for v in voices:
+        w = waves[v].unsqueeze(0)
+        out = disc(w)
+        assert len(out) == 8
+        for score, feats in out:
+            assert torch.isfinite(score).all()
+            assert len(feats) >= 3
+
+    # Cross-persona discriminator & feature matching losses
+    d_loss = discriminator_loss(disc(w_f2), disc(w_f3))
+    adv_loss, fm_loss = generator_gan_loss(disc(w_f2), disc(w_f3))
+    assert torch.isfinite(d_loss) and d_loss.item() > 0.0
+    assert torch.isfinite(adv_loss) and adv_loss.item() > 0.0
+    assert torch.isfinite(fm_loss) and fm_loss.item() > 0.0
+
+    # Batched heterogeneous variable lengths spectral loss
+    b_w1 = torch.cat([waves["F1"], torch.zeros(1000)]).unsqueeze(0)
+    b_w2 = waves["F2"][:len(b_w1[0])].unsqueeze(0)
+    if b_w2.shape[-1] < b_w1.shape[-1]:
+        b_w2 = torch.cat([b_w2, torch.zeros(1, b_w1.shape[-1] - b_w2.shape[-1])], dim=-1)
+    b_tgt = torch.cat([b_w1, b_w2], dim=0)
+    b_pred = b_tgt + 0.05 * torch.randn_like(b_tgt)
+    b_lens = torch.tensor([len(waves["F1"]), len(waves["F2"])])
+    b_stft, b_mel = spec_loss(b_pred, b_tgt, b_lens)
+    assert torch.isfinite(b_stft) and b_stft.item() > 0.0
+    assert torch.isfinite(b_mel) and b_mel.item() > 0.0
 def test_training_system_objective_four_speakers_and_crops():
     from tiny_voca_zh.train import TrainingSystem, crops, learning_rate
 
