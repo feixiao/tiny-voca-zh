@@ -278,3 +278,7 @@ def test_align_audio_durations_all_personas():
         assert len(durations) == len(tokens), f"Token count mismatch for {spk}"
         assert sum(durations) == total_frames, f"Frame conservation failure for {spk}"
         assert all(d >= 1 for d in durations), f"Duration floor violation for {spk}"
+        qc = quality_probe(durations, tokens)
+        assert qc.passed, f"Quality probe failed for {spk}: {qc}"
+        assert qc.eos_ratio < 0.25
+        assert qc.total_frames == total_frames
