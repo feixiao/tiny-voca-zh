@@ -196,6 +196,40 @@ def test_evaluate_script_cli(tmp_path, monkeypatch):
     speakers = [item["speaker"] for item in report["items"]]
     assert "F2" in speakers and "F3" in speakers
 
+def test_golden_test_set_integrity_and_evaluation(tmp_path, monkeypatch):
+    import json
+    import sys
+    from pathlib import Path
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from scripts.evaluate import main as eval_main
+
+    golden_path = Path(repo_root) / "data" / "golden_test_set.jsonl"
+    assert golden_path.exists(), "data/golden_test_set.jsonl must exist"
+    sentences = [json.loads(line) for line in golden_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(sentences) == 12
+    spks = {s["speaker"] for s in sentences}
+    assert spks == {"F1", "M1", "F2", "F3"}
+
+    # Test running evaluation on full golden set without ASR
+    out_dir = tmp_path / "golden_eval_out"
+    monkeypatch.setattr("sys.argv", [
+        "evaluate.py",
+        "--test-set", str(golden_path),
+        "--output-dir", str(out_dir),
+        "--no-asr",
+    ])
+    eval_main()
+    report_file = out_dir / "report.json"
+    assert report_file.exists()
+    report = json.loads(report_file.read_text(encoding="utf-8"))
+    assert report["total_sentences"] == 12
+    speakers = {item["speaker"] for item in report["items"]}
+    assert speakers == {"F1", "M1", "F2", "F3"}
+    assert all(item["duration_sec"] > 0 for item in report["items"])
+    assert all(item["rtf"] > 0 for item in report["items"])
+
 def test_speak_all_available_voices_and_aliases():
     cfg = Config()
     model = TinyVocaZh(cfg).eval()
