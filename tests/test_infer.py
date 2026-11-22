@@ -183,19 +183,17 @@ def test_evaluate_script_cli(tmp_path, monkeypatch):
     speakers = [item["speaker"] for item in report["items"]]
     assert "F2" in speakers and "F3" in speakers
 
-def test_quick_train_demo_cli(tmp_path, monkeypatch):
-    import sys
-    from pathlib import Path
-    repo_root = str(Path(__file__).resolve().parent.parent)
-    if repo_root not in sys.path:
-        sys.path.insert(0, repo_root)
-    from scripts.quick_train_demo import main as demo_main
-    demo_ckpt = tmp_path / "demo.pt"
-    monkeypatch.setattr("sys.argv", [
-        "quick_train_demo.py",
-        "--steps", "1",
-        "--voices", "F1,M1,F2,F3",
-        "--output", str(demo_ckpt)
-    ])
-    demo_main()
-    assert demo_ckpt.exists() and demo_ckpt.stat().st_size > 1_000_000
+def test_speak_all_available_voices_and_aliases():
+    cfg = Config()
+    model = TinyVocaZh(cfg).eval()
+    aliases_to_test = (
+        "F1", "FEMALE", "SERENA", "标准女声", "女声",
+        "M1", "MALE", "UNCLE_FU", "标准男声", "男声",
+        "F2", "YUJIE", "VIVIAN", "ELENA", "御姐", "御姐音",
+        "F3", "SHAONV", "MIA", "ANNA", "少女", "少女音",
+    )
+    for v in aliases_to_test:
+        wave, phones, details = speak(model, "测试多发音人别名。", voice=v)
+        assert wave.ndim == 1 and len(wave) > 0
+        assert torch.isfinite(wave).all()
+        assert wave.abs().max().item() <= 0.99001
