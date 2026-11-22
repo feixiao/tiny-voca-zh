@@ -525,3 +525,42 @@ def test_align_chars_dp_edge_cases_and_quality_probe_properties():
     qc_eos = quality_probe([4, 6, 8, 5, 9, 40], tokens, max_eos_ratio=0.3)
     assert qc_eos.passed is False
     assert "eos_ratio" in qc_eos.reason
+def test_align_audio_durations_onset_snapping_and_consonant_bounds():
+    from tiny_voca_zh.align import align_audio_durations
+    from tiny_voca_zh.config import Config
+    from tiny_voca_zh.text import phonemize
+
+    cfg = Config()
+    total_frames = 30
+    audio = np.random.randn(total_frames * cfg.hop).astype(np.float32)
+
+    # 1. Unvoiced consonant onset snapping: "他" (t, a) snaps to acoustic voicing onset
+    text_unvoiced = "他。"
+    p_unvoiced = phonemize(text_unvoiced)
+    prosody_unvoiced = np.ones((total_frames, 3), dtype=np.float32)
+    # Frames 2..6 are unvoiced (4 frames), then voiced from frame 6 onwards
+    prosody_unvoiced[2:6, 1] = 0.0
+
+    durs_unvoiced = align_audio_durations(
+        audio, cfg.sample_rate, cfg.hop, list(p_unvoiced.tokens), text_unvoiced, prosody=prosody_unvoiced
+    )
+    assert len(durs_unvoiced) == len(p_unvoiced.tokens)
+    assert sum(durs_unvoiced) == total_frames
+    assert all(d >= 1 for d in durs_unvoiced)
+    # Consonant 't' duration snapped to 4 frames
+    t_idx = p_unvoiced.tokens.index("t")
+    assert durs_unvoiced[t_idx] == 4
+
+    # 2. Voiced consonant capping: "妈" (m, a) uses voiced path capped at max 6 frames
+    text_voiced = "妈。"
+    p_voiced = phonemize(text_voiced)
+    prosody_voiced = np.ones((total_frames, 3), dtype=np.float32)
+
+    durs_voiced = align_audio_durations(
+        audio, cfg.sample_rate, cfg.hop, list(p_voiced.tokens), text_voiced, prosody=prosody_voiced
+    )
+    assert len(durs_voiced) == len(p_voiced.tokens)
+    assert sum(durs_voiced) == total_frames
+    assert all(d >= 1 for d in durs_voiced)
+    m_idx = p_voiced.tokens.index("m")
+    assert durs_voiced[m_idx] <= 6
