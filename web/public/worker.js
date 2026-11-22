@@ -306,30 +306,41 @@ onmessage = async (e) => {
   } else if (msg.type === "speak") {
     const { id, text, voice, speed = 1.0, pitchShift, pitchRange = 1.0 } = msg;
     const sents = splitSentences(text);
-    // Voice index: 0 for F1 (female), 1 for M1 (male).
-    // Note: F2/M2 are reserved for future datasets and fall back to F1/M1 with a console warning.
+    // Voice mapping: F1 (standard female), M1 (standard male), F2 (御姐音), F3 (少女音)
     let voiceIdx = 0;
+    let defaultSpeed = 1.0;
+    let defaultPitchShift = 0.0;
+    let defaultPitchRange = 1.0;
     const v = (voice || "F1").toUpperCase();
     if (v === "M1" || v === "MALE" || v === "M") {
       voiceIdx = 1;
+      defaultPitchShift = -0.1;
     } else if (v === "F1" || v === "FEMALE" || v === "F") {
       voiceIdx = 0;
+    } else if (v === "F2" || v === "YUJIE" || v === "VIVIAN" || v === "御姐") {
+      voiceIdx = 0;
+      defaultSpeed = 0.98;
+      defaultPitchShift = -0.28;
+      defaultPitchRange = 0.88;
+    } else if (v === "F3" || v === "SHAONV" || v === "MIA" || v === "ANNA" || v === "少女") {
+      voiceIdx = 0;
+      defaultSpeed = 1.03;
+      defaultPitchShift = 0.12;
+      defaultPitchRange = 1.20;
     } else if (v === "M2") {
       console.warn("Voice M2 is not yet trained in current checkpoint; falling back to M1.");
       voiceIdx = 1;
-    } else if (v === "F2") {
-      console.warn("Voice F2 is not yet trained in current checkpoint; falling back to F1.");
-      voiceIdx = 0;
     }
-    const defaultPitchShift = (voiceIdx === 1) ? -0.1 : 0.0;
+    const effectiveSpeed = (typeof speed === "number") ? speed * defaultSpeed : defaultSpeed;
     const effectivePitchShift = (typeof pitchShift === "number") ? pitchShift : defaultPitchShift;
+    const effectivePitchRange = (typeof pitchRange === "number") ? pitchRange * defaultPitchRange : defaultPitchRange;
     let fullAudio = [];
     let totalSamples = 0;
     const startTime = performance.now();
 
     for (let i = 0; i < sents.length; i++) {
       const sent = sents[i];
-      const audio = await synthesizeSentence(sent, voiceIdx, speed, effectivePitchShift, pitchRange);
+      const audio = await synthesizeSentence(sent, voiceIdx, effectiveSpeed, effectivePitchShift, effectivePitchRange);
       if (audio && audio.length > 0) {
         fullAudio.push(audio);
         totalSamples += audio.length;

@@ -245,8 +245,7 @@ def main():
         "--voice",
         type=str,
         default="F1",
-        choices=["F1", "M1", "f1", "m1", "female", "FEMALE", "male", "MALE"],
-        help="Voice: F1 (female) or M1 (male). Default: F1. Note: F2/M2 are reserved for future training."
+        help="Voice persona: F1 (标准女声), M1 (标准男声), F2 (成熟御姐音), F3 (清脆少女音). Default: F1."
     )
     parser.add_argument("--output", type=Path, default=Path("output.wav"))
     parser.add_argument("--speed", type=float, default=1.0)

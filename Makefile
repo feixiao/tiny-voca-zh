@@ -37,7 +37,7 @@ RED := \033[31m
 RESET := \033[0m
 
 .PHONY: help venv install test test-v check \
-        speak speak-f1 speak-m1 eval-golden \
+        speak speak-f1 speak-m1 speak-f2 speak-f3 eval-golden \
         verify-data verify-overfit verify-ablation smoke-test \
         corpus pipeline-16k pipeline-status \
         train train-bg train-status train-mac train-resume _require-verified-snapshot \
@@ -94,6 +94,11 @@ speak-f1: ## 试听女声 (F1 Serena)
 speak-m1: ## 试听男声 (M1 Uncle_Fu)
 	@$(MAKE) speak VOICE=M1 TEXT="$(TEXT)" OUTPUT="$(OUTPUT)"
 
+speak-f2: ## 试听成熟御姐音 (F2 Vivian)
+	@$(MAKE) speak VOICE=F2 TEXT="$(TEXT)" OUTPUT="$(OUTPUT)"
+
+speak-f3: ## 试听清脆少女音 (F3 Mia)
+	@$(MAKE) speak VOICE=F3 TEXT="$(TEXT)" OUTPUT="$(OUTPUT)"
 eval-golden: ## 运行标准金标测试集评估 (FunASR Paraformer-zh CER 识别率 / RTF 实时率)
 	@echo -e "$(CYAN)[EVAL] 正在运行统一中文 ASR (Paraformer-zh) 盲测评估...$(RESET)"
 	@$(PYTHON) scripts/evaluate.py \
