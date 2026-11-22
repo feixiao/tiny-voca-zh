@@ -218,6 +218,47 @@ def test_widen_pitch_persona_dynamics():
 
     # Masked frame remains zeroed
     assert (res_f3[0, 9] == 0.0).all()
+def test_pitch_wobble_and_jitter():
+    import math
+    shape = (1, 200)
+    seed = 100
+    semitones = 0.5
+
+    wobble = TinyVocaZh.pitch_wobble(shape, semitones, seed, "cpu")
+    assert wobble.shape == shape
+    assert torch.isfinite(wobble).all()
+    # Zero-centered perturbation
+    assert abs(wobble.mean().item()) < 0.05
+    # Standard deviation matches semitone scaling: semitones * ln(2) / 12
+    expected_std = semitones * math.log(2) / 12
+    assert abs(wobble.std().item() - expected_std) < 0.01
+
+    # Determinism with fixed seed
+    wobble2 = TinyVocaZh.pitch_wobble(shape, semitones, seed, "cpu")
+    assert torch.equal(wobble, wobble2)
+
+    # Different seed yields different contour
+    wobble3 = TinyVocaZh.pitch_wobble(shape, semitones, seed + 1, "cpu")
+    assert not torch.equal(wobble, wobble3)
+
+    # Zero semitones yields exact zeros
+    wobble_zero = TinyVocaZh.pitch_wobble(shape, 0.0, seed, "cpu")
+    assert torch.equal(wobble_zero, torch.zeros(shape))
+
+    # Free-running synthesize integration with pitch_jitter
+    cfg = Config()
+    model = TinyVocaZh(cfg).eval()
+    p = phonemize("微抖动自然度测试。")
+    tokens = torch.tensor([p.ids])
+    stress = torch.tensor([p.stress])
+    lengths = torch.tensor([len(p)])
+    speakers = torch.tensor([0])
+
+    wave_clean, _, _ = model.synthesize(tokens, stress, lengths, speakers, pitch_jitter=0.0, seed=42)
+    wave_jitter, _, _ = model.synthesize(tokens, stress, lengths, speakers, pitch_jitter=0.4, seed=42)
+    assert torch.isfinite(wave_clean).all()
+    assert torch.isfinite(wave_jitter).all()
+    assert not torch.equal(wave_clean, wave_jitter)
 
 def test_pause_gate_silences_non_phone_frames():
     torch.manual_seed(42)
