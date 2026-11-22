@@ -41,7 +41,7 @@ VOICE_PROFILES = {
     },
     "F2": {
         "speaker_slot": "F1",
-        "speed": 0.96,
+        "speed": 0.98,
         "pitch_shift": -0.28,
         "pitch_range": 0.88,
         "timbre_tilt": 0.30,
@@ -49,7 +49,7 @@ VOICE_PROFILES = {
     },
     "F3": {
         "speaker_slot": "F1",
-        "speed": 1.08,
+        "speed": 1.03,
         "pitch_shift": 0.12,
         "pitch_range": 1.20,
         "timbre_tilt": -0.40,
