@@ -94,6 +94,14 @@ def test_vocoder_synthesis():
     wave_tilt_neg = model.vocoder(hidden, f0, lengths, timbre_tilt=-0.52)
     assert torch.isfinite(wave_tilt_neg).all()
 
+    # Spectral tilt shift verification: positive tilt (+0.35) shifts energy to lower frequencies vs negative tilt (-0.52)
+    fft_pos = torch.fft.rfft(wave_tilt_pos)
+    fft_neg = torch.fft.rfft(wave_tilt_neg)
+    mid = min(fft_pos.shape[-1], fft_neg.shape[-1]) // 4
+    low_pos = (fft_pos[0, :mid].abs().sum() / fft_pos[0].abs().sum().clamp_min(1e-6)).item()
+    low_neg = (fft_neg[0, :mid].abs().sum() / fft_neg[0].abs().sum().clamp_min(1e-6)).item()
+    assert low_pos > low_neg, f"Expected low_pos ({low_pos:.4f}) > low_neg ({low_neg:.4f})"
+
 def test_model_synthesize():
     cfg = Config()
     model = TinyVocaZh(cfg).eval()
