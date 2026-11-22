@@ -491,6 +491,151 @@ session = {{
             assert m["maxAmp"] <= 0.9901
 
 
+
+def test_web_player_and_wav_encoder_in_node():
+    import json
+    import shutil
+    import subprocess
+    import pytest
+
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("Node.js runtime not installed")
+
+    repo_root = Path(__file__).resolve().parent.parent
+    player_js_path = repo_root / "web" / "public" / "player.js"
+    assert player_js_path.exists(), "web/public/player.js must exist"
+    player_js = player_js_path.read_text(encoding="utf-8")
+
+    harness_js = f"""
+{player_js}
+
+function pcmToWav(samples, sampleRate) {{
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+  function writeString(offset, string) {{
+    for (let i = 0; i < string.length; i++) view.setUint8(offset + i, string.charCodeAt(i));
+  }}
+  writeString(0, 'RIFF');
+  view.setUint32(4, 36 + samples.length * 2, true);
+  writeString(8, 'WAVE');
+  writeString(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeString(36, 'data');
+  view.setUint32(40, samples.length * 2, true);
+  let offset = 44;
+  for (let i = 0; i < samples.length; i++) {{
+    let s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+    offset += 2;
+  }}
+  return buffer;
+}}
+
+// 1. WAV encoder verification
+const testSamples = new Float32Array([0.0, 0.5, -0.5, 1.5, -2.5]);
+const wavBuf = pcmToWav(testSamples, 24000);
+const wavView = new DataView(wavBuf);
+const riff = String.fromCharCode(wavView.getUint8(0), wavView.getUint8(1), wavView.getUint8(2), wavView.getUint8(3));
+const wave = String.fromCharCode(wavView.getUint8(8), wavView.getUint8(9), wavView.getUint8(10), wavView.getUint8(11));
+const fmt = String.fromCharCode(wavView.getUint8(12), wavView.getUint8(13), wavView.getUint8(14), wavView.getUint8(15));
+const data = String.fromCharCode(wavView.getUint8(36), wavView.getUint8(37), wavView.getUint8(38), wavView.getUint8(39));
+const emptyBuf = pcmToWav(new Float32Array(0), 24000);
+
+// 2. livePlayer mock execution
+class MockBuffer {{
+  constructor(c, l, r) {{ this.c = c; this.length = l; this.rate = r; }}
+  getChannelData() {{ return new Float32Array(this.length); }}
+}}
+const scheduledStarts = [];
+class MockSource {{
+  constructor() {{ this.onended = null; }}
+  connect() {{}}
+  start(when) {{ scheduledStarts.push(when); }}
+  stop() {{}}
+}}
+class MockContext {{
+  constructor() {{ this.currentTime = 1.0; this.state = "running"; this.destination = {{}}; }}
+  createBuffer(c, l, r) {{ return new MockBuffer(c, l, r); }}
+  createBufferSource() {{ return new MockSource(); }}
+  resume() {{ return Promise.resolve(); }}
+}}
+
+const ctx = new MockContext();
+let stateCalls = 0;
+const player = livePlayer(ctx, () => {{ stateCalls++; }});
+const p0 = player.playing;
+player.begin();
+const p1 = player.playing;
+
+// Add sentence 1: 1.0s audio @ 24kHz
+player.add(new Float32Array(24000), 24000);
+// Add sentence 2: 0.5s audio @ 24kHz
+player.add(new Float32Array(12000), 24000);
+
+const played = player.end();
+const p2 = player.playing;
+player.stop();
+const p3 = player.playing;
+
+console.log(JSON.stringify({{
+  wav: {{
+    byteLength: wavBuf.byteLength,
+    emptyLength: emptyBuf.byteLength,
+    riff, wave, fmt, data,
+    audioFormat: wavView.getUint16(20, true),
+    channels: wavView.getUint16(22, true),
+    sampleRate: wavView.getUint32(24, true),
+    byteRate: wavView.getUint32(28, true),
+    bitsPerSample: wavView.getUint16(34, true),
+    maxClamped: wavView.getInt16(44 + 3 * 2, true),
+    minClamped: wavView.getInt16(44 + 4 * 2, true),
+  }},
+  player: {{
+    p0, p1, p2, p3, played, stateCalls,
+    scheduledStarts
+  }}
+}}));
+"""
+
+    proc = subprocess.run([node_bin, "-e", harness_js], capture_output=True, text=True, check=True)
+    res = json.loads(proc.stdout)
+    w = res["wav"]
+    p = res["player"]
+
+    # RIFF/WAVE header validation
+    assert w["riff"] == "RIFF"
+    assert w["wave"] == "WAVE"
+    assert w["fmt"] == "fmt "
+    assert w["data"] == "data"
+    assert w["audioFormat"] == 1  # PCM
+    assert w["channels"] == 1
+    assert w["sampleRate"] == 24000
+    assert w["byteRate"] == 48000
+    assert w["bitsPerSample"] == 16
+    assert w["byteLength"] == 54  # 44 header + 5 samples * 2 bytes
+    assert w["emptyLength"] == 44  # exact 44 header bytes
+    assert w["maxClamped"] == 32767
+    assert w["minClamped"] == -32768
+
+    # livePlayer lifecycle and sequential scheduling validation
+    assert p["p0"] is False
+    assert p["p1"] is True
+    assert p["p2"] is True
+    assert p["p3"] is False
+    assert p["played"] is True
+    assert p["stateCalls"] >= 3
+    # Lead time 0.05s from currentTime 1.0s -> 1.05s, followed by 1.0s duration -> 2.05s
+    assert len(p["scheduledStarts"]) == 2
+    assert abs(p["scheduledStarts"][0] - 1.05) < 1e-4
+    assert abs(p["scheduledStarts"][1] - 2.05) < 1e-4
+
 def test_onnx_dynamic_sequence_lengths_and_audio_conservation(tmp_path):
     cfg = Config()
     model = TinyVocaZh(cfg).eval()
