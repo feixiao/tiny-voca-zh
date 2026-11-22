@@ -897,3 +897,93 @@ def test_cmd_rescreen_acoustic_and_asr_filtering(tmp_path, monkeypatch):
     assert "silent_audio" in reasons_by_id["utt_2"]
     assert "duration_out_of_range" in reasons_by_id["utt_3"]
     assert any("asr_cer_too_high" in reason for reason in reasons_by_id["utt_4"])
+
+
+def test_prepare_feature_extraction_fallbacks_and_manifest_resolution(tmp_path, monkeypatch):
+    import pytest
+    from unittest.mock import patch
+    from tiny_voca_zh.prepare import _process_one
+
+    cfg = Config()
+
+    # 1. Invalid wave input handling
+    with pytest.raises(ValueError, match="expected finite mono audio"):
+        extract_features(np.zeros((2, 100), dtype=np.float32), cfg)
+
+    with pytest.raises(ValueError, match="expected finite mono audio"):
+        extract_features(np.array([1.0, float("nan"), 2.0], dtype=np.float32), cfg)
+
+    with pytest.raises(ValueError, match="expected finite mono audio"):
+        extract_features(np.array([], dtype=np.float32), cfg)
+
+    # 2. Extreme acoustic condition: Pure silence returns finite features
+    silent_wave = np.zeros(2400, dtype=np.float32)
+    silent_feats = extract_features(silent_wave, cfg, speaker="F2")
+    assert silent_feats["frames"] == 10
+    assert torch.isfinite(silent_feats["mel"]).all()
+    assert torch.isfinite(silent_feats["prosody"]).all()
+    assert silent_feats["prosody"][:, 1].sum().item() == 0.0  # Entirely unvoiced
+
+    # 3. Librosa tracking failure fallback
+    wave = (0.2 * np.sin(np.linspace(0, 20, 2400))).astype(np.float32)
+    with patch("librosa.pyin", side_effect=RuntimeError("pyin failed")):
+        fb_feats = extract_features(wave, cfg, speaker="F3")
+        assert fb_feats["frames"] == 10
+        assert torch.isfinite(fb_feats["mel"]).all()
+        assert torch.isfinite(fb_feats["prosody"]).all()
+
+    # 4. _resolve_manifest_items directory resolution and missing file error
+    man_dir = tmp_path / "manifest_dir"
+    man_dir.mkdir()
+    audio_dir1 = tmp_path / "audio_search_1"
+    audio_dir1.mkdir()
+    audio_dir2 = tmp_path / "audio_search_2"
+    audio_dir2.mkdir()
+
+    (man_dir / "rel_file.wav").write_bytes(b"RIFFdummyWAVE")
+    (audio_dir1 / "found_in_search.wav").write_bytes(b"RIFFdummyWAVE")
+    (audio_dir2 / "clip_003.flac").write_bytes(b"fLaCdummy")
+
+    manifest_jsonl = man_dir / "test_manifest.jsonl"
+    manifest_rows = [
+        {"id": "clip_001", "speaker": "F1", "audio": "rel_file.wav"},
+        {"id": "clip_002", "speaker": "M1", "audio": "subfolder/found_in_search.wav"},
+        {"id": "clip_003", "speaker": "F2"},
+    ]
+    manifest_jsonl.write_text("\n".join(json.dumps(r) for r in manifest_rows) + "\n", encoding="utf-8")
+
+    resolved = _resolve_manifest_items(manifest_jsonl, [audio_dir1, audio_dir2])
+    assert len(resolved) == 3
+    assert resolved[0] == (man_dir / "rel_file.wav", "clip_001", "F1")
+    assert resolved[1] == (audio_dir1 / "found_in_search.wav", "clip_002", "M1")
+    assert resolved[2] == (audio_dir2 / "clip_003.flac", "clip_003", "F2")
+
+    missing_jsonl = man_dir / "missing.jsonl"
+    missing_jsonl.write_text(json.dumps({"id": "non_existent_clip"}) + "\n", encoding="utf-8")
+    with pytest.raises(FileNotFoundError, match="not found"):
+        _resolve_manifest_items(missing_jsonl, [audio_dir1])
+
+    # 5. _process_one with stereo audio and sample rate conversion (16kHz -> 24kHz)
+    stereo_wav = tmp_path / "stereo_16k.wav"
+    t_16k = np.linspace(0, 0.25, int(16000 * 0.25), endpoint=False, dtype=np.float32)
+    stereo_data = np.stack([0.3 * np.sin(2 * np.pi * 200 * t_16k), 0.3 * np.cos(2 * np.pi * 200 * t_16k)], axis=-1)
+    sf.write(str(stereo_wav), stereo_data, 16000)
+
+    out_feats_dir = tmp_path / "out_feats"
+    out_feats_dir.mkdir()
+    job_item = (1, stereo_wav, "stereo_clip_1", "F3", out_feats_dir, cfg)
+    proc_res = _process_one(job_item)
+    assert proc_res is not None
+    assert proc_res["id"] == "stereo_clip_1"
+    assert proc_res["speaker"] == "F3"
+    assert proc_res["acoustic"] == cfg.acoustic_fingerprint
+
+    saved_feat = torch.load(out_feats_dir / proc_res["path"], weights_only=True)
+    assert torch.isfinite(saved_feat["wave"]).all()
+    assert torch.isfinite(saved_feat["mel"]).all()
+    assert torch.isfinite(saved_feat["prosody"]).all()
+
+    # Corrupt audio in _process_one safely returns None
+    corrupt_wav = tmp_path / "corrupt.wav"
+    corrupt_wav.write_bytes(b"not a valid audio file")
+    assert _process_one((2, corrupt_wav, "corrupt_clip", "M1", out_feats_dir, cfg)) is None
