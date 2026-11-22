@@ -7,7 +7,7 @@ flowchart LR
     T["汉字文本 (Chinese Text)"] --> N["文本归一化 (TN: 数字/时间/货币)"]
     N --> P["声母韵母 + 五声声调 (Initials/Finals + Tones)"]
     P --> E["文本编码器 (Text Encoder, 4 层 RoPE)"]
-    V["发音人 (Voice F1/M1/F2/M2)"] --> E
+    V["发音人 (Voice F1/M1/F2/F3)"] --> E
     E --> D["时长预测器 (Duration & Pause Predictor)"]
     E --> X["帧级别展开 (Repeat by Duration)"]
     D --> X
@@ -33,7 +33,7 @@ flowchart LR
 
 | 组件 (Component) | 参数量 (Parameters) | 说明 (Description) |
 |---|---:|---|
-| 音素与声调嵌入 (Tokens, Tones, Voices) | 17,280 | 78 符号词表 + 6 声调 (0-5) + 4 发音人 |
+    | 音素与声调嵌入 (Tokens, Tones, Voices) | 17,280 | 80 符号词表 + 6 声调 (0-5) + 4 发音人 (F1/M1/F2/F3) |
 | 文本编码器 (Text Encoder) | 1,588,864 | 4 层 Transformer Stack (192-dim, 4 heads) |
 | 时长与停顿预测器 (Duration Predictor) | 123,906 | 卷积预测器 (Conv1d + GELU) |
 | 帧变换器 A 与韵律预测头 (Prosody Transformer A) | 795,971 | 2 层 Transformer Stack + 基频/清浊/能量预测头 |
@@ -64,7 +64,8 @@ flowchart LR
    - 38 个韵母：`a`, `o`, `e`, `ê`, `i`, `u`, `v`, `ai`, `ei`, `ao`, `ou`, `ia`, `ie`, `iao`, `iu`, `ua`, `uo`, `uai`, `ui`, `ve`, `io`, `an`, `en`, `ang`, `eng`, `ong`, `ian`, `in`, `iang`, `ing`, `iong`, `uan`, `un`, `uang`, `ueng`, `van`, `vn`, `er`
    - 5 个特殊标记：`<pad>`, `<bos>`, `<eos>`, `<sp>`, `<unk>`
    - 12 个标点标记：`,`, `.`, `?`, `!`, `;`, `:`, `"`, `'`, `(`, `)`, `—`, `…`
-   - 总词表符号数：**78**。
+   - 2 个舌尖元音标记：`ir` (对应 zh/ch/sh/r), `iz` (对应 z/c/s)
+   - 总词表符号数：**80** (`Config.vocab_size = 80`)。
 
 3. **声调与汉语变调 (Tone Sandhi)**：
    - 五度标记声调：1 阴平 (55), 2 阳平 (35), 3 上声 (214), 4 去声 (51), 5 轻声, 0 标点/非音节。
@@ -73,6 +74,25 @@ flowchart LR
    - **“不”字变调**：后接四声变二声（“不是” `bú shì`）；其余情况保持四声（“不好” `bù hǎo`）。
    - **重叠词轻声与助词轻声**：`看看`、`妈妈` 第二字轻声；`的`、`得`、`地`、`了`、`着`、`过`、`吗`、`呢` 等自动轻声。
 
+---
+
+## 多发音人人设与声学调优 (Multi-Voice Personas & Acoustic Profiles)
+
+`tiny-voca-zh` 原生支持 4 种鲜明中国语境角色人设，基于物理源-滤波器可微机制实现精准基频匹配与共振峰能量塑形：
+
+| 发音人 | 角色人设 | 基频目标 ($F_0$) | 谱倾斜系数 (`timbre_tilt`) | 低频能量比 | 语速与动态 |
+|---|---|---|---|---|---|
+| **`F1`** | 标准女声播音员 (Serena) | $245.0\text{ Hz}$ | `0.00` | 基准 (~57%) | 均衡稳健，适合新闻与日常对话 |
+| **`M1`** | 标准男声播音员 (Uncle Fu) | $180.0\text{ Hz}$ | `0.00` | 基准 (~68%) | 浑厚从容，适合角色朗读与叙事 |
+| **`F2`** | 成熟御姐音 (Vivian) | $185.0\text{ Hz}$ | `+0.35` | 显著增强 (~72%) | 低沉磁性，胸腔共鸣，适合职场/知性 |
+| **`F3`** | 清脆少女音 (Mia) | $285.0\text{ Hz}$ | `-0.52` | 适度削弱 (~51%) | 明亮灵动，头腔共振，适合动漫/生活助手 |
+
+### 谱倾斜时变调控 (`timbre_tilt`)
+在复倒谱域中，第 1 阶倒谱系数 $c_1$ 严格主导频谱能量的对数斜率：
+$$\Delta H(\omega) \propto c_1 \cdot \cos(\omega)$$
+- 当 $c_1 > 0$ (`timbre_tilt > 0`) 时，低频共振峰能量提升，衰减高频毛刺，呈现温暖厚重磁性声线（御姐音）；
+- 当 $c_1 < 0$ (`timbre_tilt < 0`) 时，能量向高频区段转移，辅音与高频元音更加清爽脆爽（少女音）。
+该参数完全融入静态源-滤波卷积算子，零计算量与显存开销。
 ---
 
 ## ONNX 与浏览器客户端 (Web Deployment)
