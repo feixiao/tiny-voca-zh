@@ -34,8 +34,8 @@ VOICE_PROFILES = {
     "M1": {
         "speaker_slot": "M1",
         "speed": 1.0,
-        "pitch_shift": 0.0740,
-        "pitch_range": 0.95,
+        "pitch_shift": 0.0710,
+        "pitch_range": 1.0,
         "timbre_tilt": 0.0,
         "name": "标准男声 (Uncle Fu)",
     },
