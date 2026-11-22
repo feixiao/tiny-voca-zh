@@ -273,7 +273,7 @@ def test_persona_sample_dialogue_phonemization():
         assert len(p.ids) == len(p.tokens)
         assert len(p.stress) == len(p.tokens)
         assert all(0 <= s <= 5 for s in p.stress)
-
+        assert set(p.stress).issuperset({1, 2, 3, 4}), f"All 4 lexical tones must be present in {voice} dialogue"
     # Particle tone reduction check on F3
     p_f3 = phonemize(dialogues["F3"])
     assert 5 in p_f3.stress  # Particles like "呀" and "吧" must reduce to neutral tone (5)
