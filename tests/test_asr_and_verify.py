@@ -1080,7 +1080,38 @@ def test_asr_transcribe_preprocessing_and_backends():
         ("真好", 0.7, 1.0),
     ]
 
-    # 6. compute_cer edge cases
+    # 6. Paraformer empty outputs and malformed timestamp filtering
+    class MockParaformerEmpty:
+        def generate(self, input):
+            return []
+
+    res_empty_p = transcribe_asr(ASRBackend("paraformer", MockParaformerEmpty(), "empty"), np.ones(16000), 16000)
+    assert res_empty_p.text == "" and res_empty_p.tokens == []
+
+    class MockParaformerMalformed:
+        def generate(self, input):
+            return [{
+                "text": "你 好",
+                "timestamp": [[100], [500, 400]],  # len < 2, end <= start
+            }]
+
+    res_mal_p = transcribe_asr(ASRBackend("paraformer", MockParaformerMalformed(), "mal"), np.ones(16000), 16000, with_timestamps=True)
+    assert res_mal_p.text == "你好" and res_mal_p.tokens == []
+
+    # 7. Whisper sub-10ms words and symbol-only words filtering
+    class MockWhisperFiltered:
+        def transcribe(self, wave, **kwargs):
+            words = [
+                MockWhisperWord("短", 0.1, 0.105),  # duration 0.005s < 0.01s -> filtered
+                MockWhisperWord("好", 0.2, 0.5),    # valid duration 0.3s
+                MockWhisperWord("???", 0.6, 0.9),   # symbol-only -> filtered
+            ]
+            return [MockWhisperSegment("短好???", words)], None
+
+    res_filt_w = transcribe_asr(ASRBackend("whisper", MockWhisperFiltered(), "filt"), np.ones(16000), 16000, with_timestamps=True)
+    assert [(t.text, t.start_sec, t.end_sec) for t in res_filt_w.tokens] == [("好", 0.2, 0.5)]
+
+    # 8. compute_cer edge cases
     assert compute_cer("", "") == 0.0
     assert compute_cer("", "非空假设") == 1.0
     assert compute_cer("非空参考", "") == 1.0
