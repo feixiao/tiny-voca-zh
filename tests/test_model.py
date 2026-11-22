@@ -444,6 +444,13 @@ def test_quick_train_demo_cli(tmp_path, monkeypatch):
     assert tuple(ckpt["config"]["speakers"]) == ("F1", "M1", "F2", "F3")
     assert ckpt["model"]["voices.weight"].shape == (4, 192)
     assert ckpt["model"]["frame_voices.weight"].shape == (4, 192)
+    from tiny_voca_zh.infer import load_model, speak_text
+    demo_model = load_model(out_ckpt, device="cpu")
+    w_f2, utts_f2 = speak_text(demo_model, "成熟御姐试听。", voice="F2")
+    w_f3, utts_f3 = speak_text(demo_model, "灵动少女试听。", voice="F3")
+    assert len(w_f2) > 0 and torch.isfinite(w_f2).all()
+    assert len(w_f3) > 0 and torch.isfinite(w_f3).all()
+    assert len(utts_f2) == 1 and len(utts_f3) == 1
 def test_spectral_loss_and_discriminators():
     from tiny_voca_zh.losses import (
         SpectralLoss, Discriminators, discriminator_loss, generator_gan_loss
