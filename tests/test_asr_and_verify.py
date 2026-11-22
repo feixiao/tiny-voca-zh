@@ -22,8 +22,9 @@ def test_normalize_for_cer_symmetric_numbers_and_traditional():
 def test_base_text_id_and_speaker_grouped_splits():
     assert base_text_id("zh_abc123_F1") == "zh_abc123"
     assert base_text_id("zh_abc123_M1") == "zh_abc123"
+    assert base_text_id("zh_abc123_F2") == "zh_abc123"
+    assert base_text_id("zh_abc123_F3") == "zh_abc123"
     assert base_text_id("zh_abc123") == "zh_abc123"
-
     rows = [
         {"id": "zh_001_F1"},
         {"id": "zh_001_M1"},

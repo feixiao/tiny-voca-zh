@@ -25,8 +25,8 @@ def distribute_durations(tokens: list[int], target_frames: int) -> list[int]:
 
 
 def base_text_id(uid: str) -> str:
-    """Strip trailing speaker suffix (_F1/_M1/_F2/_M2) so F1/M1 share splits."""
-    for suffix in ("_F1", "_M1", "_F2", "_M2"):
+    """Strip trailing speaker suffix (_F1/_M1/_F2/_F3/_M2) so paired voices share splits."""
+    for suffix in ("_F1", "_M1", "_F2", "_F3", "_M2"):
         if uid.endswith(suffix):
             return uid[: -len(suffix)]
     return uid
