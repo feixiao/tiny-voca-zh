@@ -175,6 +175,22 @@ def test_phonemize():
     p_lv = phonemize("绿")
     assert p_lu.tokens != p_lv.tokens
 
+    p_si = phonemize("四")
+    p_shi = phonemize("十")
+    assert p_si.tokens != p_shi.tokens
+    assert "s" in p_si.tokens and "iz" in p_si.tokens
+    assert "sh" in p_shi.tokens and "ir" in p_shi.tokens
+
+    p_lan = phonemize("蓝")
+    p_nan = phonemize("南")
+    assert p_lan.tokens != p_nan.tokens
+    assert "l" in p_lan.tokens and "n" in p_nan.tokens
+
+    p_yin = phonemize("音")
+    p_ying = phonemize("英")
+    assert p_yin.tokens != p_ying.tokens
+    assert "in" in p_yin.tokens and "ing" in p_ying.tokens
+
 
 def test_nothing_to_pronounce():
     with pytest.raises(NothingToPronounce):
