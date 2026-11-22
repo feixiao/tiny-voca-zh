@@ -91,7 +91,7 @@ def main():
     parser.add_argument("--batch-size", type=int, default=16, help="Batch size for audio generation (default: 16)")
     parser.add_argument("--asr-workers", type=int, default=4, help="Worker threads for concurrent ASR screening (default: 4)")
     parser.add_argument("--seed", type=int, default=20261116)
-    parser.add_argument("--voices", type=str, default="F1,M1", help="Comma-separated voices to generate (e.g. F1,M1 or F1,M1,F2,F3)")
+    parser.add_argument("--voices", type=str, default="F1,M1,F2,F3", help="Comma-separated voices to generate (default: F1,M1,F2,F3)")
     parser.add_argument("--speaker-f1", type=str, default="serena", help="Qwen3-TTS speaker for F1 (default: serena)")
     parser.add_argument("--speaker-m1", type=str, default="uncle_fu", help="Qwen3-TTS speaker for M1 (default: uncle_fu)")
     parser.add_argument("--speaker-f2", type=str, default="vivian", help="Qwen3-TTS speaker for F2 御姐 (default: vivian)")

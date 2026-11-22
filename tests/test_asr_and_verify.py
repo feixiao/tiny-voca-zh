@@ -485,3 +485,63 @@ def test_make_ablation_splits_multi_speaker(tmp_path):
     for r in out_auto_train:
         counts_auto[r["speaker"]] = counts_auto.get(r["speaker"], 0) + 1
     assert counts_auto == {"F1": 2, "M1": 2, "F2": 2, "F3": 2}
+
+def test_generate_audio_qwen_screening_multi_speaker(monkeypatch):
+    import sys
+    from pathlib import Path
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    import scripts.generate_audio_qwen as gen_module
+
+    class MockAsrRes:
+        def __init__(self, text):
+            self.text = text
+
+    class MockAsr:
+        def __init__(self, text):
+            self.text = text
+
+    monkeypatch.setattr(
+        gen_module,
+        "transcribe_asr",
+        lambda asr, wave, sample_rate=24000: MockAsrRes(asr.text),
+    )
+
+    rate = 24000
+    t = np.linspace(0, 1.5, int(1.5 * rate), endpoint=False, dtype=np.float32)
+    wave = 0.3 * np.sin(2 * np.pi * 185.0 * t)
+
+    # Test accepted F2 (御姐)
+    job_f2 = {"id": "zh_f2_001", "row": {"text": "你好，测试御姐音。"}, "voice": "F2"}
+    asr_good = MockAsr("你好，测试御姐音。")
+    res_f2 = gen_module._screen_single_clip(job_f2, wave, rate, asr_good, 0.05)
+    assert res_f2["status"] == "accepted"
+    assert res_f2["voice"] == "F2"
+    assert res_f2["cer"] == 0.0
+
+    # Test high CER rejection on F3 (少女)
+    job_f3 = {"id": "zh_f3_001", "row": {"text": "你好，测试少女音。"}, "voice": "F3"}
+    asr_bad = MockAsr("全然不同的识别文本。")
+    res_f3 = gen_module._screen_single_clip(job_f3, wave, rate, asr_bad, 0.05)
+    assert res_f3["status"] == "rejected"
+    assert res_f3["voice"] == "F3"
+    assert any("asr_cer_too_high" in r for r in res_f3["reasons"])
+
+    # Test silent audio rejection
+    silent_wave = np.zeros(24000, dtype=np.float32)
+    res_silent = gen_module._screen_single_clip(job_f2, silent_wave, rate, asr_good, 0.05)
+    assert res_silent["status"] == "rejected"
+    assert "silent_audio" in res_silent["reasons"]
+
+    # Test clipping rejection
+    clipping_wave = np.clip(wave * 5.0, -1.0, 1.0)
+    res_clip = gen_module._screen_single_clip(job_f2, clipping_wave, rate, asr_good, 0.05)
+    assert res_clip["status"] == "rejected"
+    assert "clipping_distortion" in res_clip["reasons"]
+
+    # Test duration out of range (< 0.5s)
+    short_wave = wave[: int(0.3 * rate)]
+    res_short = gen_module._screen_single_clip(job_f2, short_wave, rate, asr_good, 0.05)
+    assert res_short["status"] == "rejected"
+    assert "duration_out_of_range" in res_short["reasons"]
