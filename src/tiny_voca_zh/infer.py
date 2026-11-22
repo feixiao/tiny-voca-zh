@@ -192,12 +192,14 @@ def _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range):
     return audio[0, :int(lengths[0])].cpu(), details
 
 
-def speak(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_shift: float = 0.0, seed: int = 0, pitch_range: float = 1.0):
+def speak(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_shift: float = 0.0, seed: int = 0, pitch_range: float = 1.0, peak: float = PEAK):
     """Synthesize speech for a single sentence."""
     phones = phonemize(finished(text))
     if len(phones) > model.config.max_tokens:
         raise ValueError("text is too long for one utterance; use speak_text to split into sentences")
     wave, details = _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range)
+    if peak is not None:
+        wave = limit_peak(wave, peak)
     return wave, phones, details
 
 
