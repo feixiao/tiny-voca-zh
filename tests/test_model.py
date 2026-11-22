@@ -458,26 +458,38 @@ def test_vocoder_uses_target_pitch_during_training():
             self.f0 = f0.detach().clone()
             return hidden[..., 0].repeat_interleave(self.hop, dim=1) * 0
 
-    system = TrainingSystem(Config()).eval()
+    import math
+    cfg = Config(speakers=("F1", "M1", "F2", "F3"))
+    system = TrainingSystem(cfg).eval()
     recorder = PitchRecorder(system.model.config.hop)
     system.model.vocoder = recorder
     frames = 5
+    prosodies = torch.tensor([
+        [[math.log(245.0 / cfg.pitch_reference_hz), 1.0, 0.0]] * frames,  # F1
+        [[math.log(180.0 / cfg.pitch_reference_hz), 1.0, 0.0]] * frames,  # M1
+        [[math.log(185.0 / cfg.pitch_reference_hz), 1.0, 0.0]] * frames,  # F2
+        [[math.log(285.0 / cfg.pitch_reference_hz), 1.0, 0.0]] * frames,  # F3
+    ], dtype=torch.float32)
     batch = {
-        "tokens": torch.tensor([[SYMBOL_TO_ID["<bos>"], SYMBOL_TO_ID["a"], SYMBOL_TO_ID["<eos>"]]]),
-        "stress": torch.zeros(1, 3, dtype=torch.long),
-        "token_lengths": torch.tensor([3]),
-        "speakers": torch.tensor([0]),
-        "durations": torch.tensor([[1, 3, 1]]),
-        "prosody": torch.tensor([[[0.4, 1.0, 0.0]] * frames]),
-        "pitch_trusted": torch.ones(1, frames),
-        "mel": torch.zeros(1, frames, system.model.config.n_mels),
-        "wave": torch.zeros(1, frames * system.model.config.hop),
+        "tokens": torch.tensor([[SYMBOL_TO_ID["<bos>"], SYMBOL_TO_ID["a"], SYMBOL_TO_ID["<eos>"]]] * 4),
+        "stress": torch.zeros(4, 3, dtype=torch.long),
+        "token_lengths": torch.tensor([3] * 4),
+        "speakers": torch.arange(4),
+        "durations": torch.tensor([[1, 3, 1]] * 4),
+        "prosody": prosodies,
+        "pitch_trusted": torch.ones(4, frames),
+        "mel": torch.zeros(4, frames, system.model.config.n_mels),
+        "wave": torch.zeros(4, frames * system.model.config.hop),
     }
 
     expected = system.model.frequency(batch["prosody"][..., 0])
     system.objective(batch, teacher_probability=0.0, random_phase=False)
     assert torch.allclose(recorder.f0, expected)
-
+    assert recorder.f0.shape == (4, frames)
+    assert abs(recorder.f0[0, 0].item() - 245.0) < 1e-3
+    assert abs(recorder.f0[1, 0].item() - 180.0) < 1e-3
+    assert abs(recorder.f0[2, 0].item() - 185.0) < 1e-3
+    assert abs(recorder.f0[3, 0].item() - 285.0) < 1e-3
 def test_predict_durations_clamps_punctuation():
     torch.manual_seed(42)
     model = TinyVocaZh(Config()).eval()
