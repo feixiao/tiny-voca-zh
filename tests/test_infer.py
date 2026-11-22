@@ -174,10 +174,20 @@ def test_generate_audio_cli(tmp_path, monkeypatch):
     if repo_root not in sys.path:
         sys.path.insert(0, repo_root)
     from scripts.generate_audio import main as gen_main
-    out_wav = tmp_path / "gen_yujie.wav"
-    monkeypatch.setattr("sys.argv", ["generate_audio.py", "--text", "生成御姐音频测试。", "--voice", "御姐音", "--output", str(out_wav)])
+    out_wav_f1 = tmp_path / "gen_f1.wav"
+    monkeypatch.setattr("sys.argv", ["generate_audio.py", "--text", "生成女声音频测试。", "--voice", "F1", "--output", str(out_wav_f1)])
     gen_main()
-    assert out_wav.exists() and out_wav.stat().st_size > 1000
+    assert out_wav_f1.exists() and out_wav_f1.stat().st_size > 1000
+
+    out_wav_m1 = tmp_path / "gen_m1.wav"
+    monkeypatch.setattr("sys.argv", ["generate_audio.py", "--text", "生成男声音频测试。", "--voice", "M1", "--output", str(out_wav_m1)])
+    gen_main()
+    assert out_wav_m1.exists() and out_wav_m1.stat().st_size > 1000
+
+    out_wav_f2 = tmp_path / "gen_yujie.wav"
+    monkeypatch.setattr("sys.argv", ["generate_audio.py", "--text", "生成御姐音频测试。", "--voice", "御姐音", "--output", str(out_wav_f2)])
+    gen_main()
+    assert out_wav_f2.exists() and out_wav_f2.stat().st_size > 1000
 
     out_wav_f3 = tmp_path / "gen_shaonv.wav"
     monkeypatch.setattr("sys.argv", ["generate_audio.py", "--text", "生成少女音频测试。", "--voice", "少女音", "--output", str(out_wav_f3)])
