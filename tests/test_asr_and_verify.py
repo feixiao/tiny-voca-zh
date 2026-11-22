@@ -575,6 +575,32 @@ def test_generate_audio_qwen_screening_multi_speaker(monkeypatch):
     res_short = gen_module._screen_single_clip(job_f2, short_wave, rate, asr_good, 0.05)
     assert res_short["status"] == "rejected"
     assert "duration_out_of_range" in res_short["reasons"]
+    # Test low SNR / low energy rejection (RMS < 0.005)
+    wave_low_snr = 0.001 * np.sin(2 * np.pi * 185.0 * t)
+    res_low = gen_module._screen_single_clip(job_f2, wave_low_snr, rate, asr_good, 0.05)
+    assert res_low["status"] == "rejected"
+    assert "low_snr_energy" in res_low["reasons"]
+
+    # Test duration out of range (> 35s)
+    long_wave = np.ones(int(36.0 * rate), dtype=np.float32) * 0.1
+    res_long = gen_module._screen_single_clip(job_f2, long_wave, rate, asr_good, 0.05)
+    assert res_long["status"] == "rejected"
+    assert "duration_out_of_range" in res_long["reasons"]
+
+    # Test unscreened audio when ASR is unavailable
+    res_no_asr = gen_module._screen_single_clip(job_f2, wave, rate, None, 0.05)
+    assert res_no_asr["status"] == "rejected"
+    assert "unscreened_asr_unavailable" in res_no_asr["reasons"]
+
+    # Test ASR transcription exception handling
+    monkeypatch.setattr(
+        gen_module,
+        "transcribe_asr",
+        lambda asr, wave, sample_rate=24000: (_ for _ in ()).throw(RuntimeError("ASR failure")),
+    )
+    res_err = gen_module._screen_single_clip(job_f2, wave, rate, asr_good, 0.05)
+    assert res_err["status"] == "rejected"
+    assert any("asr_eval_error" in r for r in res_err["reasons"])
 def test_eval_ckpt_by_speaker_four_personas(tmp_path):
     from tiny_voca_zh.model import TinyVocaZh
     from tiny_voca_zh.text import phonemize
