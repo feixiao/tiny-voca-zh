@@ -79,6 +79,8 @@
       <button data-text="今年是2026年，温度是25.5度，价格是一百二十元，任务完成了80%！">文本归一化与数字</button>
       <button data-text="一个好人，一天的工作，不是所有人都明白。看看我的手提包！">汉语多音与变调</button>
       <button data-text="春江潮水连海平，海上明月共潮生。滟滟随波千万里，何处春江无月明！">唐诗韵律</button>
+      <button data-voice="F2" data-text="职场如战场，决策需要理智与远见。无论面对多大压力，保持沉稳才是取胜之道。">御姐沉稳</button>
+      <button data-voice="F3" data-text="今天天气真好呀，阳光明媚，微风轻拂，我们一起去公园散步吧！">少女灵动</button>
     </div>
     <div class="controls">
       <div class="voices" role="radiogroup" aria-label="Voice">
@@ -145,6 +147,12 @@
   document.getElementById("examples").addEventListener("click", (e) => {
     if (e.target.dataset.text) {
       textInput.value = e.target.dataset.text;
+      if (e.target.dataset.voice) {
+        const radio = document.querySelector(`input[name="voice"][value="${e.target.dataset.voice}"]`);
+        if (radio) {
+          radio.checked = true;
+        }
+      }
       textInput.focus();
     }
   });

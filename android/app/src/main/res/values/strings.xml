@@ -10,11 +10,15 @@
     <string name="ex_numbers">文本归一化与数字</string>
     <string name="ex_sandhi">汉语多音与变调</string>
     <string name="ex_poem">唐诗韵律</string>
+    <string name="ex_yujie">御姐沉稳</string>
+    <string name="ex_shaonv">少女灵动</string>
 
     <string name="default_text">你好！欢迎使用 tiny-voca-zh 超轻量级汉语语音合成系统。它仅有 4.5M 参数，在浏览器端完全离线运行！</string>
     <string name="ex_numbers_text">今年是2026年，温度是25.5度，价格是一百二十元，任务完成了80%！</string>
     <string name="ex_sandhi_text">一个好人，一天的工作，不是所有人都明白。看看我的手提包！</string>
     <string name="ex_poem_text">春江潮水连海平，海上明月共潮生。滟滟随波千万里，何处春江无月明！</string>
+    <string name="ex_yujie_text">职场如战场，决策需要理智与远见。无论面对多大压力，保持沉稳才是取胜之道。</string>
+    <string name="ex_shaonv_text">今天天气真好呀，阳光明媚，微风轻拂，我们一起去公园散步吧！</string>
 
     <string name="voice_f1">女声 (F1)</string>
     <string name="voice_m1">男声 (M1)</string>

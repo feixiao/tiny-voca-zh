@@ -138,6 +138,18 @@ fun TtsScreen(
                         palette, stringResource(R.string.ex_poem), ui,
                         R.string.ex_poem_text
                     )
+                    ExampleChip(
+                        palette, stringResource(R.string.ex_yujie), ui,
+                        R.string.ex_yujie_text,
+                        voice = "F2",
+                        onVoiceChange = onVoiceChange
+                    )
+                    ExampleChip(
+                        palette, stringResource(R.string.ex_shaonv), ui,
+                        R.string.ex_shaonv_text,
+                        voice = "F3",
+                        onVoiceChange = onVoiceChange
+                    )
                 }
                 DividerLine(palette)
                 FlowRow(
@@ -266,11 +278,18 @@ private fun ExampleChip(
     palette: com.fx.tinyvocazh.theme.TtsPalette,
     label: String,
     ui: UiState,
-    textRes: Int
+    textRes: Int,
+    voice: String? = null,
+    onVoiceChange: ((String) -> Unit)? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     Surface(
-        onClick = { ui.text = context.getString(textRes) },
+        onClick = {
+            ui.text = context.getString(textRes)
+            if (voice != null && onVoiceChange != null) {
+                onVoiceChange(voice)
+            }
+        },
         shape = RoundedCornerShape(50),
         color = Color.Transparent,
         border = androidx.compose.foundation.BorderStroke(1.dp, palette.line)

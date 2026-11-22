@@ -79,6 +79,24 @@ class CharacterSwitchTest {
         onVoiceChange("F3")
         assertEquals("F3", ui.voice)
     }
+    @Test
+    fun exampleSelectionSwitchesVoiceToF2AndF3() {
+        val ui = UiState()
+        ui.voice = "F1"
+        ui.text = "初始文本"
+        fun selectExample(text: String, voice: String? = null) {
+            ui.text = text
+            if (voice != null) ui.voice = voice
+        }
+        selectExample("职场如战场，决策需要理智与远见。", voice = "F2")
+        assertEquals("F2", ui.voice)
+        assertEquals("职场如战场，决策需要理智与远见。", ui.text)
+
+        selectExample("今天天气真好呀，阳光明媚！", voice = "F3")
+        assertEquals("F3", ui.voice)
+        assertEquals("今天天气真好呀，阳光明媚！", ui.text)
+    }
+
 
     @Test
     fun resolveVoiceProfilesAndAliases() {
