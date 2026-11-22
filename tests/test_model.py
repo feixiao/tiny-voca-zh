@@ -190,6 +190,30 @@ def test_model_synthesize_all_speakers_and_batching():
     with pytest.raises(Exception):
         model.synthesize(tokens_single, stress_single, lengths_single, torch.tensor([b]))
 
+    # Heterogeneous sentence lengths and multi-speaker batching across (F1, M1, F2, F3)
+    cfg_4spk = Config(speakers=("F1", "M1", "F2", "F3"))
+    model_4spk = TinyVocaZh(cfg_4spk).eval()
+    dialogues = [
+        "你好，我是女声主播。",
+        "早上好，今天天气真不错！",
+        "职场如战场，决策需要理智与远见。",
+        "今天天气真好呀，微风轻拂，我们一起去公园散步吧！"
+    ]
+    phones_list = [phonemize(t) for t in dialogues]
+    max_len = max(len(p) for p in phones_list)
+    tokens_het = torch.zeros(4, max_len, dtype=torch.long)
+    stress_het = torch.zeros(4, max_len, dtype=torch.long)
+    lengths_het = torch.tensor([len(p) for p in phones_list], dtype=torch.long)
+    for idx, p in enumerate(phones_list):
+        tokens_het[idx, :len(p)] = torch.tensor(p.ids)
+        stress_het[idx, :len(p)] = torch.tensor(p.stress)
+    speakers_het = torch.arange(4, dtype=torch.long)
+    waves_het, lens_het, _ = model_4spk.synthesize(tokens_het, stress_het, lengths_het, speakers_het)
+    assert waves_het.shape[0] == 4
+    assert lens_het.shape[0] == 4
+    assert torch.isfinite(waves_het).all()
+    assert all(l > 0 for l in lens_het.tolist())
+
 def test_phonetic_voicing_constraints():
     cfg = Config()
     model = TinyVocaZh(cfg).eval()
