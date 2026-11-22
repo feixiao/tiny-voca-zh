@@ -788,6 +788,62 @@ def test_training_system_objective_four_speakers_and_crops():
     c_fake, c_real, _ = crops(fake_w, real_w, lens_w, size=256, count=2)
     assert c_fake.shape == (8, 256)
     assert c_real.shape == (8, 256)
+    # Heterogeneous sentence lengths and multi-speaker dynamic padding across (F1, M1, F2, F3)
+    from tiny_voca_zh.losses import Discriminators, discriminator_loss, generator_gan_loss
+    system_het = TrainingSystem(cfg)
+    tok_seqs = [
+        [SYMBOL_TO_ID["<bos>"], SYMBOL_TO_ID["a"], SYMBOL_TO_ID[","], SYMBOL_TO_ID["b"], SYMBOL_TO_ID["<eos>"]],
+        [SYMBOL_TO_ID["<bos>"], SYMBOL_TO_ID["n"], SYMBOL_TO_ID["i"], SYMBOL_TO_ID["h"], SYMBOL_TO_ID["ao"], SYMBOL_TO_ID[","], SYMBOL_TO_ID["<eos>"]],
+        [SYMBOL_TO_ID["<bos>"], SYMBOL_TO_ID["sh"], SYMBOL_TO_ID["ir"], SYMBOL_TO_ID["<eos>"]],
+        [SYMBOL_TO_ID["<bos>"], SYMBOL_TO_ID["j"], SYMBOL_TO_ID["in"], SYMBOL_TO_ID["t"], SYMBOL_TO_ID["ian"], SYMBOL_TO_ID["<eos>"]],
+    ]
+    dur_seqs = [
+        [1, 3, 2, 3, 1],
+        [1, 2, 3, 2, 4, 3, 1],
+        [1, 2, 4, 1],
+        [1, 2, 3, 3, 4, 1],
+    ]
+    max_toks = max(len(t) for t in tok_seqs)
+    max_f = max(sum(d) for d in dur_seqs)
+    b_tokens = torch.zeros(4, max_toks, dtype=torch.long)
+    b_durations = torch.zeros(4, max_toks, dtype=torch.long)
+    b_stress = torch.zeros(4, max_toks, dtype=torch.long)
+    b_token_lens = torch.tensor([len(t) for t in tok_seqs], dtype=torch.long)
+    b_frame_lens = torch.tensor([sum(d) for d in dur_seqs], dtype=torch.long)
+
+    for idx in range(4):
+        b_tokens[idx, :len(tok_seqs[idx])] = torch.tensor(tok_seqs[idx])
+        b_durations[idx, :len(dur_seqs[idx])] = torch.tensor(dur_seqs[idx])
+
+    b_prosody = torch.zeros(4, max_f, 3)
+    b_prosody[:, :, 1] = 1.0
+    b_pitch_trusted = torch.zeros(4, max_f)
+    for idx, fl in enumerate(b_frame_lens):
+        b_pitch_trusted[idx, :fl] = 1.0
+
+    het_batch = {
+        "tokens": b_tokens,
+        "stress": b_stress,
+        "token_lengths": b_token_lens,
+        "speakers": torch.arange(4, dtype=torch.long),
+        "durations": b_durations,
+        "prosody": b_prosody,
+        "pitch_trusted": b_pitch_trusted,
+        "mel": torch.zeros(4, max_f, cfg.n_mels),
+        "wave": torch.zeros(4, max_f * cfg.hop),
+    }
+
+    het_loss, het_terms, het_out = system_het.objective(het_batch, teacher_probability=0.0)
+    assert torch.isfinite(het_loss) and het_loss.item() > 0.0
+    het_loss.backward()
+    assert all(g.norm().item() > 0 for g in system_het.model.voices.weight.grad)
+
+    disc_het = Discriminators()
+    c_f, c_r, _ = crops(het_out["wave"], het_batch["wave"], b_frame_lens * cfg.hop, size=1024, count=2)
+    assert c_f.shape == (8, 1024) and c_r.shape == (8, 1024)
+    d_loss_h = discriminator_loss(disc_het(c_r), disc_het(c_f))
+    adv_loss_h, fm_loss_h = generator_gan_loss(disc_het(c_r), disc_het(c_f))
+    assert torch.isfinite(d_loss_h) and torch.isfinite(adv_loss_h) and torch.isfinite(fm_loss_h)
 
     # Learning rate schedule
     lr_0 = learning_rate(0, base=1e-3, warmup=100, half_life=1000)
