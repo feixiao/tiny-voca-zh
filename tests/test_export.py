@@ -91,3 +91,47 @@ def test_export_cli_main(tmp_path, monkeypatch):
     meta_data = json.loads(meta_json.read_text(encoding="utf-8"))
     assert "F2" in meta_data["available_voices"]
     assert "F3" in meta_data["available_voices"]
+
+def test_onnx_runtime_trained_model_f2_f3_pitch_separation(tmp_path):
+    import librosa
+    import pytest
+    from tiny_voca_zh.infer import DEFAULT_WEIGHTS, load_model
+    if not DEFAULT_WEIGHTS.exists():
+        pytest.skip("Default weights not available")
+
+    model = load_model(DEFAULT_WEIGHTS, "cpu", check_frontend=False)
+    onnx_path = tmp_path / "trained_model.onnx"
+    export(model, onnx_path)
+    meta = metadata(model)
+    session = ort.InferenceSession(str(onnx_path))
+
+    p = phonemize("你好，欢迎使用汉语超轻量级语音合成系统。")
+    tokens = np.array([p.ids], dtype=np.int64)
+    stress = np.array([p.stress], dtype=np.int64)
+    voice = np.array([0], dtype=np.int64)
+
+    out_f2, _ = session.run(None, {
+        "tokens": tokens,
+        "stress": stress,
+        "voice": voice,
+        "speed": np.array([meta["voice_profiles"]["F2"]["speed"]], dtype=np.float32),
+        "pitch_shift": np.array([meta["voice_profiles"]["F2"]["pitch_shift"]], dtype=np.float32),
+        "pitch_range": np.array([meta["voice_profiles"]["F2"]["pitch_range"]], dtype=np.float32),
+    })
+
+    out_f3, _ = session.run(None, {
+        "tokens": tokens,
+        "stress": stress,
+        "voice": voice,
+        "speed": np.array([meta["voice_profiles"]["F3"]["speed"]], dtype=np.float32),
+        "pitch_shift": np.array([meta["voice_profiles"]["F3"]["pitch_shift"]], dtype=np.float32),
+        "pitch_range": np.array([meta["voice_profiles"]["F3"]["pitch_range"]], dtype=np.float32),
+    })
+
+    f0_2, _, _ = librosa.pyin(out_f2[0], fmin=100, fmax=500, sr=24000)
+    f0_3, _, _ = librosa.pyin(out_f3[0], fmin=100, fmax=500, sr=24000)
+    med_2 = float(np.nanmedian(f0_2))
+    med_3 = float(np.nanmedian(f0_3))
+    assert 160.0 <= med_2 <= 210.0, f"Expected F2 ~185Hz, got {med_2:.1f}Hz"
+    assert 250.0 <= med_3 <= 320.0, f"Expected F3 ~285Hz, got {med_3:.1f}Hz"
+    assert med_3 > med_2 * 1.35, f"Expected F3 ({med_3:.1f}Hz) > 1.35 * F2 ({med_2:.1f}Hz)"
