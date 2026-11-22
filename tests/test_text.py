@@ -208,3 +208,35 @@ def test_persona_sample_dialogue_phonemization():
     # Particle tone reduction check on F3
     p_f3 = phonemize(dialogues["F3"])
     assert 5 in p_f3.stress  # Particles like "呀" and "吧" must reduce to neutral tone (5)
+def test_build_text_zh_cli_main(tmp_path, monkeypatch):
+    import json
+    import sys
+    from pathlib import Path
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from scripts.build_text_zh import main as build_main
+
+    out_file = tmp_path / "corpus.jsonl"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "build_text_zh.py",
+            "--output", str(out_file),
+            "--count", "40",
+            "--seed", "12345",
+        ],
+    )
+    build_main()
+    assert out_file.exists()
+    lines = [json.loads(line) for line in out_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(lines) == 40
+    assert len({r["id"] for r in lines}) == 40
+    assert len({r["text"] for r in lines}) == 40
+    splits = {r["split"] for r in lines}
+    assert "train" in splits and "validation" in splits and "test" in splits
+    for r in lines:
+        assert r["id"].startswith("zh_")
+        assert r["character_count"] == len(r["text"])
+        assert r["category"] == "conversational"
