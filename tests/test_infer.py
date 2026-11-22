@@ -459,3 +459,48 @@ def test_multi_voice_benchmark_cosine_distance_properties():
     v_zero = torch.zeros(4)
     d_zero = cosine_distance(v_zero, v1)
     assert math.isfinite(d_zero)
+def test_infer_edge_cases_and_streaming_subclauses():
+    import pytest
+    from tiny_voca_zh.infer import (
+        load_model, speak, speak_stream, speak_text, sentences,
+        limit_peak, NothingToPronounce
+    )
+
+    # 1. Non-existent checkpoint path raises FileNotFoundError
+    with pytest.raises(FileNotFoundError, match="Checkpoint not found"):
+        load_model("/path/to/non_existent_tiny_voca_checkpoint.pt")
+
+    # 2. limit_peak on empty tensor returns unchanged empty tensor
+    empty_t = torch.tensor([])
+    assert torch.equal(limit_peak(empty_t), empty_t)
+
+    # 3. sentences on blank or punctuation-only string returns []
+    assert sentences("   \n\t  ") == []
+    assert sentences("。！？……") == []
+
+    # 4. speak_stream on empty / unpronounceable text raises NothingToPronounce
+    cfg_small = Config(max_tokens=30)
+    model = TinyVocaZh(cfg_small).eval()
+
+    with pytest.raises(NothingToPronounce):
+        list(speak_stream(model, "   ??? ... !!!   "))
+
+    # 5. speak on utterance exceeding max_tokens raises ValueError
+    long_utterance = "汉语超轻量级语音合成系统" * (cfg_small.max_tokens + 2)
+    with pytest.raises(ValueError, match="too long for one utterance"):
+        speak(model, long_utterance)
+
+    # 6. speak_stream and speak_text handle long clause splitting across all 4 personas
+    clause_text = "职场如战场，决策需要理智与远见，沉稳取胜。"
+    for v in ("F1", "M1", "F2", "F3"):
+        chunks = list(speak_stream(model, clause_text, voice=v))
+        assert len(chunks) == 3, f"Expected 3 sub-chunks for {v}"
+        for w, p, d in chunks:
+            assert w.ndim == 1 and w.shape[0] > 0
+            assert torch.isfinite(w).all()
+
+        joined, utts = speak_text(model, clause_text, voice=v)
+        assert joined.ndim == 1 and joined.shape[0] > 0
+        assert torch.isfinite(joined).all()
+        assert joined.abs().max().item() <= 0.99001
+        assert len(utts) == 3
