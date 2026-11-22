@@ -296,3 +296,114 @@ def test_align_audio_durations_all_personas():
         qc_prosody = quality_probe(durations, tokens, prosody=prosody)
         assert qc_prosody.passed, f"Prosody QC probe failed for {spk}: {qc_prosody.reason}"
         assert qc_prosody.voicing_flip_accuracy >= 0.80, f"Expected high voicing flip accuracy for {spk}"
+def test_extract_asr_chars_and_fallbacks():
+    from tiny_voca_zh.align import _extract_asr_chars
+    from tiny_voca_zh.asr import ASRBackend
+
+    sample_rate = 24000
+    hop = 256
+    audio = np.sin(np.linspace(0, 100, 24000)).astype(np.float32) * 0.1
+
+    # 1. asr_model is None
+    assert _extract_asr_chars(None, audio, sample_rate, hop) == []
+
+    # 2. ASRBackend mock with single-char and multi-char tokens
+    class MockParaformer:
+        def generate(self, input):
+            return [{
+                "text": "你好 科技",
+                "timestamp": [[100, 300], [400, 800]]
+            }]
+
+    backend = ASRBackend("paraformer", MockParaformer(), "paraformer-zh")
+    chars = _extract_asr_chars(backend, audio, sample_rate, hop)
+    assert len(chars) == 4
+    assert [c["char"] for c in chars] == ["你", "好", "科", "技"]
+    assert all(c["start"] < c["end"] for c in chars)
+    assert chars[0]["start"] == int(round(0.1 * 24000 / 256))
+    assert chars[1]["end"] == int(round(0.3 * 24000 / 256))
+
+    # 3. Legacy Whisper mock with word timestamps
+    class WordMock:
+        def __init__(self, word, start, end):
+            self.word = word
+            self.start = start
+            self.end = end
+
+    class SegMock:
+        def __init__(self, words):
+            self.words = words
+
+    class MockWhisper:
+        def transcribe(self, audio_16k, **kwargs):
+            return [SegMock([WordMock("早安", 0.2, 0.6), WordMock("世界！", 0.7, 1.2)])], None
+
+    whisper_chars = _extract_asr_chars(MockWhisper(), audio, sample_rate, hop)
+    assert [c["char"] for c in whisper_chars] == ["早", "安", "世", "界"]
+    assert all(c["start"] < c["end"] for c in whisper_chars)
+
+    # 4. Exception handling fallback returns []
+    class FailingModel:
+        def generate(self, input):
+            raise RuntimeError("OOM")
+
+    failing_backend = ASRBackend("paraformer", FailingModel(), "paraformer-zh")
+    assert _extract_asr_chars(failing_backend, audio, sample_rate, hop) == []
+
+
+def test_align_audio_durations_with_asr_backend_across_personas():
+    from tiny_voca_zh.asr import ASRBackend
+
+    sample_rate = 24000
+    hop = 256
+    persona_cases = [
+        ("F1", "标准女声发音流畅。", "标准 女声 发音 流畅"),
+        ("M1", "沉稳男声低频扎实。", "沉稳 男声 低频 扎实"),
+        ("F2", "职场决策需要理智与远见。", "职场 决策 需要 理智 与 远见"),
+        ("F3", "今天天气真好，一起去公园野餐吧！", "今天 天气 真好 一起 去 公园 野餐 吧"),
+    ]
+
+    for spk, text, asr_text in persona_cases:
+        p = phonemize(text)
+        tokens = p.tokens
+        words = asr_text.split()
+        t_cur = 100
+        timestamps = []
+        for w in words:
+            t_next = t_cur + len(w) * 150
+            timestamps.append([t_cur, t_next])
+            t_cur = t_next + 80
+
+        total_ms = t_cur + 250
+        total_samples = int(total_ms * sample_rate / 1000)
+        audio = np.zeros(total_samples, dtype=np.float32)
+        for ts in timestamps:
+            s_idx = int(ts[0] * sample_rate / 1000)
+            e_idx = int(ts[1] * sample_rate / 1000)
+            audio[s_idx:e_idx] = np.sin(np.linspace(0, 50, e_idx - s_idx)).astype(np.float32) * 0.2
+
+        total_frames = int(np.ceil(len(audio) / hop))
+
+        class MockBackendModel:
+            def __init__(self, raw_txt, ts):
+                self.raw_txt = raw_txt
+                self.ts = ts
+
+            def generate(self, input):
+                return [{"text": self.raw_txt, "timestamp": self.ts}]
+
+        backend = ASRBackend("paraformer", MockBackendModel(asr_text, timestamps), "paraformer-zh")
+        durations = align_audio_durations(
+            audio=audio,
+            sample_rate=sample_rate,
+            hop=hop,
+            tokens=tokens,
+            text=text,
+            asr_model=backend,
+        )
+
+        assert len(durations) == len(tokens), f"Duration length mismatch for {spk}"
+        assert sum(durations) == total_frames, f"Frame conservation failed for {spk}"
+        assert all(d >= 1 for d in durations), f"Duration floor violated for {spk}"
+        qc = quality_probe(durations, tokens)
+        assert qc.passed, f"QC failed for {spk}: {qc.reason}"
