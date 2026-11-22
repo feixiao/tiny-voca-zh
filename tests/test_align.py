@@ -473,3 +473,40 @@ def test_align_multi_clause_complex_punctuation_and_signal_conservation():
     # 3. Leading and trailing silence allocation
     assert durs_multi[0] >= 1
     assert durs_multi[-1] >= 1
+
+
+def test_align_chars_dp_edge_cases_and_quality_probe_properties():
+    from tiny_voca_zh.align import _align_chars_dp, quality_probe
+
+    # 1. Empty text chars returns empty list
+    assert _align_chars_dp([], [{"char": "你", "start": 5, "end": 10}], lead_f=4, trail_f=4, total_frames=40) == []
+
+    # 2. Empty ASR output falls back gracefully to uniform span
+    res_no_asr = _align_chars_dp(["你", "好"], [], lead_f=4, trail_f=4, total_frames=40)
+    assert len(res_no_asr) == 2
+    assert res_no_asr[0]["char"] == "你" and res_no_asr[1]["char"] == "好"
+    assert res_no_asr[0]["start"] == 4 and res_no_asr[1]["end"] == 36
+
+    # 3. Completely disjoint characters & pinyin fall back to uniform span
+    res_disjoint = _align_chars_dp(["你", "好"], [{"char": "狗", "start": 10, "end": 20}], lead_f=4, trail_f=4, total_frames=40)
+    assert len(res_disjoint) == 2
+    assert res_disjoint[0]["start"] == 4 and res_disjoint[1]["end"] == 36
+
+    # 4. QualityProbe valid pass result properties
+    tokens = ["<bos>", "n", "i", "h", "ao", "<eos>"]
+    durs_ok = [4, 6, 8, 5, 9, 4]
+    qc_ok = quality_probe(durs_ok, tokens)
+    assert qc_ok.passed is True
+    assert qc_ok.total_frames == sum(durs_ok)
+    assert qc_ok.num_tokens == len(tokens)
+    assert qc_ok.reason == "OK"
+
+    # 5. Negative duration detection
+    qc_neg = quality_probe([4, -1, 8, 5, 9, 4], tokens)
+    assert qc_neg.passed is False
+    assert "non_positive_duration" in qc_neg.reason
+
+    # 6. High EOS ratio detection
+    qc_eos = quality_probe([4, 6, 8, 5, 9, 40], tokens, max_eos_ratio=0.3)
+    assert qc_eos.passed is False
+    assert "eos_ratio" in qc_eos.reason
