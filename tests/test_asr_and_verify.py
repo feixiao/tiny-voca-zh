@@ -1403,3 +1403,102 @@ def test_verify_training_gate_provenance_and_leakage_detection(tmp_path):
     assert res_clean["checks"]["split_text_overlaps"] == {}
     assert res_clean["checks"]["missing_in_features"] == 0
     assert res_clean["checks"]["token_mismatches"] == 0
+
+
+def test_verify_training_gate_asr_floor_verification(tmp_path):
+    import sys
+    import types
+    from unittest.mock import patch
+    from tiny_voca_zh.config import Config
+    from tiny_voca_zh.asr import ASRBackend, ASRResult
+
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from scripts.verify_training import cmd_asr_floor
+
+    cfg = Config()
+    feat_dir = tmp_path / "features"
+    feat_dir.mkdir()
+
+    pt_file = feat_dir / "s0.pt"
+    torch.save({
+        "wave": torch.zeros(10 * cfg.hop),
+        "mel": torch.zeros(10, cfg.n_mels),
+        "prosody": torch.zeros(10, 3),
+    }, pt_file)
+
+    ann_file = tmp_path / "train.jsonl"
+    ann_file.write_text(
+        json.dumps({
+            "id": "zh_001_F1",
+            "path": "s0.pt",
+            "speaker": "F1",
+            "text": "你好世界。",
+        }) + "\n",
+        encoding="utf-8"
+    )
+
+    class MockASRModel:
+        pass
+
+    mock_backend = ASRBackend("mock", MockASRModel(), "mock")
+
+    # 1. Clean run: ground-truth teacher CER = 0.0, random init CER = 1.0 -> passed = True
+    def mock_transcribe_pass(backend, wave, sample_rate=24000):
+        if np.abs(wave).sum() == 0:
+            return ASRResult("你好世界。", backend="mock")
+        return ASRResult("完全不同", backend="mock")
+
+    rep_pass = tmp_path / "report_floor_pass.json"
+    args_pass = types.SimpleNamespace(
+        annotations=ann_file,
+        features=feat_dir,
+        manifest=None,
+        asr_backend="mock",
+        max_floor=0.15,
+        min_random_cer=0.90,
+        random_count=1,
+        limit=None,
+        seed=42,
+        output=rep_pass,
+    )
+
+    with patch("scripts.verify_training.load_asr", return_value=mock_backend), \
+         patch("scripts.verify_training.transcribe_asr", side_effect=mock_transcribe_pass):
+        ret_pass = cmd_asr_floor(args_pass)
+
+    assert ret_pass == 0
+    res_pass = json.loads(rep_pass.read_text(encoding="utf-8"))
+    assert res_pass["passed"] is True
+    assert res_pass["checks"]["teacher_floor_le_max"] is True
+    assert res_pass["checks"]["random_init_ge_min"] is True
+
+    # 2. Rejection run: ground-truth teacher audio fails ASR recognition (CER = 0.50 > max_floor 0.15)
+    def mock_transcribe_bad_teacher(backend, wave, sample_rate=24000):
+        if np.abs(wave).sum() == 0:
+            return ASRResult("你好早晨。", backend="mock")  # 50% CER
+        return ASRResult("完全不同", backend="mock")
+
+    rep_fail = tmp_path / "report_floor_fail.json"
+    args_fail = types.SimpleNamespace(
+        annotations=ann_file,
+        features=feat_dir,
+        manifest=None,
+        asr_backend="mock",
+        max_floor=0.15,
+        min_random_cer=0.90,
+        random_count=1,
+        limit=None,
+        seed=42,
+        output=rep_fail,
+    )
+
+    with patch("scripts.verify_training.load_asr", return_value=mock_backend), \
+         patch("scripts.verify_training.transcribe_asr", side_effect=mock_transcribe_bad_teacher):
+        ret_fail = cmd_asr_floor(args_fail)
+
+    assert ret_fail == 1
+    res_fail = json.loads(rep_fail.read_text(encoding="utf-8"))
+    assert res_fail["passed"] is False
+    assert res_fail["checks"]["teacher_floor_le_max"] is False
