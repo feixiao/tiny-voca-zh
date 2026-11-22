@@ -236,20 +236,20 @@ def test_phonetic_voicing_constraints():
     tokens = torch.tensor([p.ids])
     stress = torch.tensor([p.stress])
     lengths = torch.tensor([len(p)])
-    speakers = torch.tensor([0])
-    _, _, info = model.synthesize(tokens, stress, lengths, speakers, voiced_vowels=True)
+    for idx, spk in enumerate(("F1", "M1", "F2", "F3")):
+        speakers = torch.tensor([idx])
+        _, _, info = model.synthesize(tokens, stress, lengths, speakers, voiced_vowels=True)
 
-    # Vowel and sonorant frames must be clamped >= 2.0
-    prosody = info["prosody"]
-    ends = info["durations"].cumsum(1)
-    frame = torch.arange(prosody.shape[1])[None]
-    owner = torch.searchsorted(ends, frame, right=True).clamp(max=tokens.shape[1] - 1)
-    is_voiced = model.voiced_tokens[tokens].gather(1, owner)
-    is_unvoiced = model.unvoiced_tokens[tokens].gather(1, owner)
+        # Vowel and sonorant frames must be clamped >= 2.0
+        prosody = info["prosody"]
+        ends = info["durations"].cumsum(1)
+        frame = torch.arange(prosody.shape[1])[None]
+        owner = torch.searchsorted(ends, frame, right=True).clamp(max=tokens.shape[1] - 1)
+        is_voiced = model.voiced_tokens[tokens].gather(1, owner)
+        is_unvoiced = model.unvoiced_tokens[tokens].gather(1, owner)
 
-    assert (prosody[..., 1][is_voiced] >= 2.0).all()
-    assert (prosody[..., 1][is_unvoiced] <= -2.0).all()
-
+        assert (prosody[..., 1][is_voiced] >= 2.0).all(), f"Sonorants must be voiced for {spk}"
+        assert (prosody[..., 1][is_unvoiced] <= -2.0).all(), f"Consonants must be unvoiced for {spk}"
 def test_widen_pitch_persona_dynamics():
     prosody = torch.zeros(1, 10, 3)
     prosody[0, :, 0] = torch.tensor([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0])
