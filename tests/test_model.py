@@ -950,3 +950,39 @@ def test_spectral_loss_invariants_and_training_schedules():
     stft_pos, mel_pos = spectral(wave_diff, wave, lengths)
     assert stft_pos.item() > 0.5
     assert mel_pos.item() > 0.5
+
+
+def test_export_model_and_load_model_frontend_check(tmp_path):
+    import pytest
+    from tiny_voca_zh.train import export_model
+    from tiny_voca_zh.infer import load_model, speak
+
+    cfg = Config(speakers=("F1", "M1", "F2", "F3"))
+    model = TinyVocaZh(cfg).eval()
+
+    ckpt_path = tmp_path / "model_export.pt"
+    export_model(model, ckpt_path, step=12345, annotation="anno_fingerprint_test")
+    assert ckpt_path.exists()
+
+    # 1. Successful load with exact config restoration and frontend check
+    loaded = load_model(ckpt_path, device="cpu", check_frontend=True)
+    assert loaded.config.speakers == ("F1", "M1", "F2", "F3")
+
+    # 2. Synthesis across all 4 voices on loaded model
+    for v in ("F1", "M1", "F2", "F3"):
+        wave, phones, _ = speak(loaded, "多发音人检查点恢复与合成测试。", voice=v)
+        assert len(wave) > 0 and torch.isfinite(wave).all()
+        assert len(phones) > 0
+
+    # 3. Frontend fingerprint mismatch raises ValueError when check_frontend=True
+    mismatched_ckpt = tmp_path / "mismatched.pt"
+    raw_state = torch.load(ckpt_path, weights_only=True)
+    raw_state["frontend"]["fingerprint"] = "corrupted_or_outdated_frontend_hash"
+    torch.save(raw_state, mismatched_ckpt)
+
+    with pytest.raises(ValueError, match="Frontend fingerprint mismatch"):
+        load_model(mismatched_ckpt, device="cpu", check_frontend=True)
+
+    # 4. When check_frontend=False, it loads without raising
+    unverified = load_model(mismatched_ckpt, device="cpu", check_frontend=False)
+    assert unverified.config.speakers == ("F1", "M1", "F2", "F3")

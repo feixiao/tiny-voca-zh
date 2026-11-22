@@ -73,8 +73,18 @@ def load_model(path=None, device="cpu", check_frontend=False):
         raise FileNotFoundError(f"Checkpoint not found at {path}. Please ensure weights/tiny-voca-zh.pt exists.")
 
     state = torch.load(path, map_location="cpu", weights_only=True)
-    # Always ensure model matches current frontend vocabulary and num_stress
-    cfg = Config()
+    if check_frontend and "frontend" in state:
+        from .text import frontend_fingerprint
+        ckpt_fp = state["frontend"].get("fingerprint")
+        curr_fp = frontend_fingerprint()
+        if ckpt_fp and ckpt_fp != curr_fp:
+            raise ValueError(f"Frontend fingerprint mismatch: checkpoint has {ckpt_fp}, current frontend is {curr_fp}")
+
+    cfg_kwargs = {}
+    if "config" in state and isinstance(state["config"], dict):
+        if "speakers" in state["config"]:
+            cfg_kwargs["speakers"] = tuple(state["config"]["speakers"])
+    cfg = Config(**cfg_kwargs)
     model = TinyVocaZh(cfg)
     try:
         model.load_state_dict(state["model"], strict=True)
