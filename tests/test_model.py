@@ -68,6 +68,8 @@ def test_smooth_voiced_gate():
     # Unvoiced start should be near 0, voiced center should be 1
     assert gate[0, 0] == 0.0
     assert gate[0, 2 * hop] == 1.0
+    diffs = gate[0, 1:] - gate[0, :-1]
+    assert diffs.abs().max().item() <= (1.0 / hop) + 1e-6
 
 
 def test_vocoder_synthesis():
@@ -280,6 +282,18 @@ def test_pause_gate_silences_non_phone_frames():
         eos_samples = int(durs[-1].item()) * cfg.hop
         assert wave[0, :bos_samples - cfg.hop].abs().max().item() == 0.0
         assert wave[0, -eos_samples + cfg.hop:].abs().max().item() == 0.0
+    # Test with custom 4-speaker configuration ("F1", "M1", "F2", "F3")
+    cfg_4spk = Config(speakers=("F1", "M1", "F2", "F3"))
+    model_4spk = TinyVocaZh(cfg_4spk).eval()
+    model_4spk.duration.out.bias.data[0] = 2.0
+    model_4spk.duration.out.bias.data[1] = 2.0
+    for spk_id in range(4):
+        wave_4, _, info_4 = model_4spk.synthesize(tokens, stress, lengths, torch.tensor([spk_id]))
+        durs_4 = info_4["durations"][0]
+        bos_samples_4 = int(durs_4[0].item()) * cfg_4spk.hop
+        eos_samples_4 = int(durs_4[-1].item()) * cfg_4spk.hop
+        assert wave_4[0, :bos_samples_4 - cfg_4spk.hop].abs().max().item() == 0.0
+        assert wave_4[0, -eos_samples_4 + cfg_4spk.hop:].abs().max().item() == 0.0
 
 def test_model_speed_and_pitch():
     from tiny_voca_zh.infer import DEFAULT_WEIGHTS, load_model
