@@ -613,3 +613,71 @@ def test_collate_four_personas_heterogeneous_padding():
     assert (batch["mel"][2, :8] == 1.0).all()
     assert (batch["wave"][2, :8 * cfg.hop] == 1.0).all()
     assert (batch["tokens"][2, :4] == torch.tensor([1, 2, 3, 4])).all()
+
+
+def test_annotated_dataset_resilience_and_budget_bounds(tmp_path):
+    from tiny_voca_zh.config import Config
+    from tiny_voca_zh.data import AnnotatedDataset, BucketSampler
+    import pytest
+
+    cfg = Config()
+    feat_dir = tmp_path / "features"
+    feat_dir.mkdir(parents=True)
+
+    # 1. Create a valid dummy feature file
+    feat_file = feat_dir / "valid.pt"
+    torch.save({
+        "wave": torch.zeros(10 * cfg.hop),
+        "mel": torch.zeros(10, cfg.n_mels),
+        "prosody": torch.zeros(10, 3),
+    }, feat_file)
+
+    # 2. Manifest with interspersed empty/whitespace lines and missing speaker field
+    manifest_path = tmp_path / "train.jsonl"
+    manifest_content = (
+        "\n\n"
+        + json.dumps({
+            "path": "features/valid.pt",
+            "tokens": [1, 2, 3],
+            "durations": [3, 3, 4],
+            "frames": 10,
+        })
+        + "\n   \n"
+        + json.dumps({
+            "path": "features/missing.pt",
+            "tokens": [4, 5],
+            "durations": [5, 5],
+            "frames": 10,
+            "speaker": "F2",
+        })
+        + "\n\n"
+    )
+    manifest_path.write_text(manifest_content, encoding="utf-8")
+
+    ds = AnnotatedDataset(manifest_path, cfg, acoustic_root=tmp_path)
+    assert len(ds) == 2
+    # Item 0 has no speaker field -> defaults to F1 (speaker_idx 0)
+    assert ds.speakers[0] == "F1"
+    item0 = ds[0]
+    assert item0["speaker"] == 0
+    assert item0["tokens"].tolist() == [1, 2, 3]
+
+    # Item 1 references non-existent feature file -> FileNotFoundError
+    with pytest.raises(FileNotFoundError):
+        _ = ds[1]
+
+    # 3. BucketSampler oversized utterance handling (exceeding frame_budget)
+    oversized_lengths = [500, 600, 700]
+    sampler = BucketSampler(oversized_lengths, frame_budget=100, max_batch=4, seed=42, pool=12)
+    for _ in range(6):
+        batch = sampler.next()
+        assert len(batch) == 1
+        assert batch[0] in [0, 1, 2]
+
+    # 4. BucketSampler single-speaker vs multi-speaker sampling weights
+    single_spk_sampler = BucketSampler([10, 20, 30], frame_budget=100, max_batch=4, seed=42, speakers=["F1", "F1", "F1"])
+    assert single_spk_sampler.sampling_weights is None
+
+    multi_spk_sampler = BucketSampler([10, 20, 30], frame_budget=100, max_batch=4, seed=42, speakers=["F1", "F1", "F2"])
+    assert multi_spk_sampler.sampling_weights is not None
+    assert torch.isclose(multi_spk_sampler.sampling_weights.sum(), torch.tensor(1.0))
