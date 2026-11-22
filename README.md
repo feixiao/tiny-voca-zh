@@ -45,7 +45,15 @@ tiny-voca-zh-speak \
   --text "你好！这是 tiny-voca-zh 汉语超轻量级语音合成系统。" \
   --voice F1 \
   --output hello.wav
-```
+
+# 快捷角色试听
+make speak-f1 TEXT="你好，我是女声主播。" OUTPUT="output_f1.wav"
+make speak-m1 TEXT="你好，我是男声主播。" OUTPUT="output_m1.wav"
+make speak-f2 TEXT="成熟沉稳，我是御姐音主播。" OUTPUT="output_f2.wav"
+make speak-f3 TEXT="清脆灵动，我是少女音主播。" OUTPUT="output_f3.wav"
+
+# 批量生成御姐与少女候选盲测样本并固化参考干声
+make design-voices
 
 ### 常用参数说明
 
@@ -58,6 +66,7 @@ tiny-voca-zh-speak \
 | `--pitch-range` | `1.0` | 声调起伏范围（缩放声调抑扬顿挫） |
 | `--output` | `output.wav` | 输出音频文件路径（24 kHz WAV） |
 | `--checkpoint` | `weights/tiny-voca-zh.pt` | 加载自定义 `.pt` 训练权重 |
+| `--timbre-tilt` | `None` | 倒谱频响倾斜微调（-1.0 到 1.0，正值增强低频胸腔共鸣/御姐音，负值增强高频空气感/少女音） |
 
 ---
 
