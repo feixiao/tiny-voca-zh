@@ -43,7 +43,22 @@ def test_ctc_viterbi_and_durations():
     assert sum(durations) == 5
     assert all(d >= 1 for d in durations)
 
+    # 2. ctc_viterbi error checking
+    with pytest.raises(ValueError, match="no labels to align"):
+        ctc_viterbi(log_probs, [])
 
+
+    # 3. path_to_durations exact frame sum conservation and minimal frame invariant
+    d_expanded = path_to_durations(path, num_tokens=2, target_frames=12)
+    assert len(d_expanded) == 2 and sum(d_expanded) == 12 and all(d >= 1 for d in d_expanded)
+
+    d_contracted = path_to_durations(path, num_tokens=2, target_frames=3)
+    assert len(d_contracted) == 2 and sum(d_contracted) == 3 and all(d >= 1 for d in d_contracted)
+
+    # 4. _char_pinyin_base normalization
+    assert _char_pinyin_base("汉") == "han"
+    assert _char_pinyin_base("Z") == "z"
+    assert _char_pinyin_base("！") == "！"
 def test_align_chars_dp():
     text_chars = ["今", "天", "天", "气", "好"]
     whisper_chars = [
