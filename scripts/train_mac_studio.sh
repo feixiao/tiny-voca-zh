@@ -19,7 +19,7 @@ OUTPUT_DIR=""
 NAME="qwen_1.7b_v3"
 CORPUS_PATH=""
 BATCH_SIZE=8
-VOICES="${VOICES:-F1,M1}"
+VOICES="${VOICES:-F1,M1,F2,F3}"
 while [[ $# -gt 0 ]]; do
   case $1 in
     --count)
@@ -122,7 +122,7 @@ fi
 MANIFEST_FILE="$DATASET_DIR/manifest.jsonl"
 if [ ! -f "$MANIFEST_FILE" ]; then
     echo ""
-    VOICES="${VOICES:-F1,M1}"
+    VOICES="${VOICES:-F1,M1,F2,F3}"
     echo "[Stage 2/5] Synthesizing 24kHz speech ($VOICES) with Qwen-TTS teacher model..."
     $PYTHON scripts/generate_audio_qwen.py \
         --scripts "$SCRIPTS_FILE" \
@@ -255,13 +255,22 @@ $PYTHON -m tiny_voca_zh.export \
     --output "$ONNX_EXPORT"
 
 echo "[SUCCESS] PyTorch & ONNX models exported to $PT_EXPORT and $ONNX_EXPORT"
-echo "Testing synthesis on Mac Studio..."
+echo "Testing synthesis on Mac Studio (F1, M1, F2, F3)..."
 $PYTHON -m tiny_voca_zh.infer \
     --checkpoint "$PT_EXPORT" \
     --voice "F1" \
     --text "你好！欢迎使用在苹果电脑上训练完成的汉语超轻量级语音合成系统。" \
     --output "$WORKSPACE_ROOT/output_mac_studio.wav"
-
+$PYTHON -m tiny_voca_zh.infer \
+    --checkpoint "$PT_EXPORT" \
+    --voice "F2" \
+    --text "职场决策需要沉着冷静，御姐音合成测试完毕。" \
+    --output "$WORKSPACE_ROOT/output_f2.wav"
+$PYTHON -m tiny_voca_zh.infer \
+    --checkpoint "$PT_EXPORT" \
+    --voice "F3" \
+    --text "今天天气真好呀，少女音合成测试完毕！" \
+    --output "$WORKSPACE_ROOT/output_f3.wav"
 echo ""
 echo "Running Golden Test benchmark evaluation..."
 $PYTHON scripts/evaluate.py \
