@@ -26,7 +26,7 @@ VOICE_PROFILES = {
     "F1": {
         "speaker_slot": "F1",
         "speed": 1.0,
-        "pitch_shift": 0.0,
+        "pitch_shift": -0.0265,
         "pitch_range": 1.0,
         "timbre_tilt": 0.0,
         "name": "标准女声 (Serena)",
@@ -34,7 +34,7 @@ VOICE_PROFILES = {
     "M1": {
         "speaker_slot": "M1",
         "speed": 1.0,
-        "pitch_shift": 0.0,
+        "pitch_shift": 0.0696,
         "pitch_range": 1.0,
         "timbre_tilt": 0.0,
         "name": "标准男声 (Uncle Fu)",
@@ -42,7 +42,7 @@ VOICE_PROFILES = {
     "F2": {
         "speaker_slot": "F1",
         "speed": 0.98,
-        "pitch_shift": -0.28,
+        "pitch_shift": -0.3014,
         "pitch_range": 0.88,
         "timbre_tilt": 0.30,
         "name": "成熟御姐 (Vivian/Elena)",
@@ -50,9 +50,9 @@ VOICE_PROFILES = {
     "F3": {
         "speaker_slot": "F1",
         "speed": 1.03,
-        "pitch_shift": 0.12,
+        "pitch_shift": 0.1165,
         "pitch_range": 1.20,
-        "timbre_tilt": -0.40,
+        "timbre_tilt": -0.48,
         "name": "清脆少女 (Mia/Anna)",
     },
 }
