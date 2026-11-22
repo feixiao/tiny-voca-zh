@@ -17,8 +17,8 @@ DATA_DIR="$WORKSPACE_ROOT/data"
 CORPUS="$DATA_DIR/corpus_zh_16k.jsonl"
 SYNTH_DIR="$DATA_DIR/qwen_synthetic_dataset"
 FEAT_DIR="$DATA_DIR/features"
+ANNOTATIONS_DIR="${ANNOTATIONS_DIR:-$DATA_DIR/annotations}"
 VOICES="${VOICES:-F1,M1}"
-
 mkdir -p "$DATA_DIR"
 
 echo "======================================================================"
