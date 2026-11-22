@@ -204,15 +204,13 @@ def speak(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_shift: 
     return wave, phones, details
 
 
-def speak_text(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_shift: float = 0.0, seed: int = 0, pitch_range: float = 1.0, peak: float = PEAK, timbre_tilt: float | None = None):
-    """Synthesize speech for text of arbitrary length by joining sentences."""
+def speak_stream(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_shift: float = 0.0, seed: int = 0, pitch_range: float = 1.0, peak: float = PEAK, timbre_tilt: float | None = None):
+    """Yield synthesized audio chunks, phonemes, and synthesis details sentence-by-sentence for streaming."""
     sents = sentences(text)
     if not sents:
         raise NothingToPronounce(f"no readable Chinese content in {text!r}")
 
-    audio_chunks = []
-    utterances = []
-
+    produced = 0
     for sent in sents:
         sent_finished = finished(sent)
         try:
@@ -223,20 +221,32 @@ def speak_text(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_sh
                     try:
                         p = phonemize(finished(sub))
                         w, d = _voice(model, p, voice, speed, pitch_shift, seed, pitch_range, timbre_tilt=timbre_tilt)
-                        audio_chunks.append(w)
-                        utterances.append(p)
+                        if peak is not None:
+                            w = limit_peak(w, peak)
+                        produced += 1
+                        yield w, p, d
                     except NothingToPronounce:
                         continue
             else:
                 w, d = _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range, timbre_tilt=timbre_tilt)
-                audio_chunks.append(w)
-                utterances.append(phones)
+                if peak is not None:
+                    w = limit_peak(w, peak)
+                produced += 1
+                yield w, phones, d
         except NothingToPronounce:
             continue
 
-    if not audio_chunks:
+    if produced == 0:
         raise NothingToPronounce("no pronounceable audio produced")
 
+
+def speak_text(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_shift: float = 0.0, seed: int = 0, pitch_range: float = 1.0, peak: float = PEAK, timbre_tilt: float | None = None):
+    """Synthesize speech for text of arbitrary length by joining sentences."""
+    audio_chunks = []
+    utterances = []
+    for w, p, _ in speak_stream(model, text, voice=voice, speed=speed, pitch_shift=pitch_shift, seed=seed, pitch_range=pitch_range, peak=None, timbre_tilt=timbre_tilt):
+        audio_chunks.append(w)
+        utterances.append(p)
     joined = torch.cat(audio_chunks, dim=-1)
     if peak is not None:
         joined = limit_peak(joined, peak)

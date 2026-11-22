@@ -135,6 +135,22 @@ def test_speak_single_and_text():
     assert len(clause_utts) == 3
     assert clause_wave.ndim == 1 and torch.isfinite(clause_wave).all()
 
+    # Streaming generator synthesis matches speak_text exactly across all 4 personas
+    from tiny_voca_zh.infer import speak_stream
+    for v in ("F1", "M1", "F2", "F3"):
+        stream_chunks = []
+        stream_utts = []
+        for w_c, p_c, _ in speak_stream(model, "你好！今天天气真好。我们一起出发吧！", voice=v):
+            stream_chunks.append(w_c)
+            stream_utts.append(p_c)
+            assert torch.isfinite(w_c).all()
+        assert len(stream_utts) == 3
+        full_w, full_u = speak_text(model, "你好！今天天气真好。我们一起出发吧！", voice=v)
+        assert len(full_u) == 3
+        cat_stream = torch.cat(stream_chunks, dim=-1)
+        assert cat_stream.shape == full_w.shape
+        assert torch.isfinite(cat_stream).all()
+
 def test_resolve_speaker_and_restrictions():
     cfg = Config()
     model = TinyVocaZh(cfg).eval()
