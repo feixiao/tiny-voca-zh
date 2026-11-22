@@ -125,6 +125,17 @@ def test_infer_cli_main(tmp_path, monkeypatch):
     main()
     assert out_f3.exists() and out_f3.stat().st_size > 1000
 
+    out_tilt = tmp_path / "tilt.wav"
+    monkeypatch.setattr("sys.argv", [
+        "tiny-voca-zh-speak",
+        "--text", "测试音色微调倾斜度。",
+        "--voice", "F2",
+        "--timbre-tilt", "0.45",
+        "--speed", "1.1",
+        "--output", str(out_tilt)
+    ])
+    main()
+    assert out_tilt.exists() and out_tilt.stat().st_size > 1000
 def test_generate_audio_cli(tmp_path, monkeypatch):
     import sys
     from pathlib import Path
