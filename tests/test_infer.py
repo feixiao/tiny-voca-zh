@@ -527,6 +527,25 @@ def test_multi_voice_benchmark_cosine_distance_properties():
     v_zero = torch.zeros(4)
     d_zero = cosine_distance(v_zero, v1)
     assert math.isfinite(d_zero)
+
+
+def test_multi_voice_benchmark_cli_and_no_asr_execution(monkeypatch, capsys):
+    import pytest
+    from scripts.benchmark_multi_voice import main as bench_main
+
+    # 1. Missing checkpoint exits with code 1
+    monkeypatch.setattr("sys.argv", ["benchmark_multi_voice.py", "--checkpoint", "/non/existent/ckpt.pt"])
+    with pytest.raises(SystemExit) as exc_info:
+        bench_main()
+    assert exc_info.value.code == 1
+
+    # 2. Benchmark execution with --no-asr flag
+    monkeypatch.setattr("sys.argv", ["benchmark_multi_voice.py", "--no-asr"])
+    bench_main()
+    captured = capsys.readouterr()
+    assert "METRIC voice_error=" in captured.out
+    assert "METRIC supported_voices=4" in captured.out
+    assert "METRIC timbre_dist_f2_f3=" in captured.out
 def test_infer_edge_cases_and_streaming_subclauses():
     import pytest
     from tiny_voca_zh.infer import (

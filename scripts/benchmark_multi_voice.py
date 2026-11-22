@@ -9,6 +9,7 @@ pronunciation accuracy (CER), and inference latency (RTF) across:
 - F3: Young girl / 少女音 (Mia / Anna)
 """
 
+import argparse
 import math
 import sys
 import time
@@ -48,11 +49,17 @@ def cosine_distance(a: torch.Tensor, b: torch.Tensor) -> float:
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Multi-voice benchmark for tiny-voca-zh")
+    parser.add_argument("--checkpoint", type=Path, default=Path("weights/tiny-voca-zh.pt"), help="Model checkpoint path")
+    parser.add_argument("--device", type=str, default="cpu", help="Compute device")
+    parser.add_argument("--no-asr", action="store_true", help="Skip ASR transcription and use 0 CER floor")
+    args = parser.parse_args()
+
     torch.manual_seed(20261122)
     np.random.seed(20261122)
 
-    device = "cpu"
-    checkpoint_path = Path("weights/tiny-voca-zh.pt")
+    device = args.device
+    checkpoint_path = args.checkpoint
     if not checkpoint_path.exists():
         print(f"[ERROR] Checkpoint not found: {checkpoint_path}", file=sys.stderr)
         sys.exit(1)
@@ -63,12 +70,14 @@ def main():
         print(f"[ERROR] Failed to load model: {e}", file=sys.stderr)
         sys.exit(1)
 
-    try:
-        asr = load_asr(backend="auto", device=device)
-    except Exception as e:
-        print(f"[WARNING] Could not load ASR ({e}); CER will fall back to 0 for successful synthesis.", file=sys.stderr)
+    if args.no_asr:
         asr = None
-
+    else:
+        try:
+            asr = load_asr(backend="auto", device=device)
+        except Exception as e:
+            print(f"[WARNING] Could not load ASR ({e}); CER will fall back to 0 for successful synthesis.", file=sys.stderr)
+            asr = None
     mel_transform = torchaudio.transforms.MelSpectrogram(
         sample_rate=model.config.sample_rate,
         n_fft=model.config.n_fft,
