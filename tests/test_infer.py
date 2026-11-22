@@ -311,3 +311,29 @@ def test_design_voice_candidates_cli(tmp_path, monkeypatch):
     assert meta["total_candidates"] == 12
     assert (freeze_dir / "yujie_ref.wav").exists()
     assert (freeze_dir / "shaonv_ref.wav").exists()
+def test_multi_voice_benchmark_cosine_distance_properties():
+    import math
+    import sys
+    from pathlib import Path
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from scripts.benchmark_multi_voice import cosine_distance
+
+    # Identical vectors -> 0.0
+    v1 = torch.tensor([1.0, 2.0, 3.0, 4.0])
+    assert abs(cosine_distance(v1, v1)) < 1e-6
+    assert abs(cosine_distance(v1, v1 * 2.5)) < 1e-6
+
+    # Orthogonal vectors -> 1.0
+    v2 = torch.tensor([1.0, 0.0, 0.0])
+    v3 = torch.tensor([0.0, 1.0, 0.0])
+    assert abs(cosine_distance(v2, v3) - 1.0) < 1e-6
+
+    # Opposite vectors -> 2.0
+    assert abs(cosine_distance(v2, -v2) - 2.0) < 1e-6
+
+    # Zero vector handling does not divide by zero or NaN
+    v_zero = torch.zeros(4)
+    d_zero = cosine_distance(v_zero, v1)
+    assert math.isfinite(d_zero)
