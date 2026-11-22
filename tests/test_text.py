@@ -47,7 +47,11 @@ def test_text_normalization():
     assert normalize_numbers("商品标价¥100") == "商品标价一百元"
     assert normalize_numbers("价格是$50") == "价格是五十美元"
     assert normalize_numbers("概率是1/2") == "概率是二分之一"
-
+    assert normalize_numbers("2026年11月23日") == "二零二六年十一月二十三日"
+    assert normalize_numbers("第1名和第2名") == "第一名和第二名"
+    assert normalize_numbers("总数是10000个") == "总数是一万个"
+    assert normalize_numbers("最高可达999999") == "最高可达九十九万九千九百九十九"
+    assert normalize_numbers("长卡号1234567") == "长卡号一二三四五六七"
     # Full text normalization
     res = normalize_text("你好，世界！2026年欢迎您。")
     assert "二零二六" in res
