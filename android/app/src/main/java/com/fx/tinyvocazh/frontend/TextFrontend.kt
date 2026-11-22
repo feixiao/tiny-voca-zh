@@ -262,7 +262,7 @@ object TextFrontend {
      * terminating punctuation attached. Mirrors worker.js `splitSentences`.
      */
     fun splitSentences(text: String): List<String> {
-        val re = Regex("[。！？!?；;\\n]+")
+        val re = Regex("[。！？!?；;\\n]+[”’'\"\\)）】》]*")
         val out = ArrayList<String>()
         var last = 0
         for (m in re.findAll(text)) {

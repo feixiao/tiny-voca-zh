@@ -289,7 +289,7 @@ async function synthesizeSentence(text, voiceIdx, speed, pitchShift, pitchRange)
 
 
 function splitSentences(text) {
-  return text.split(/([。！？!?；;\n]+)/).reduce((acc, part, idx, arr) => {
+  return text.split(/([。！？!?；;\n]+[”’\'"\)）】》]*)/).reduce((acc, part, idx, arr) => {
     if (idx % 2 === 0) {
       let punct = arr[idx + 1] || "";
       let s = (part + punct).trim();

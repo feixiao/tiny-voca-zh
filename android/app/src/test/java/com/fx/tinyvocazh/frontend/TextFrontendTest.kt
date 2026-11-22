@@ -44,6 +44,13 @@ class TextFrontendTest {
     }
 
     @Test
+    fun splitSentencesPreservesDialogueQuotes() {
+        val dialogue = "她说：“你好！”然后离开了。"
+        val expected = listOf("她说：“你好！”", "然后离开了。")
+        assertEquals(expected, TextFrontend.splitSentences(dialogue))
+    }
+
+    @Test
     fun phonemizeMatchesWebWorker() {
         val sym = symbolToId()
         val d = dict()
