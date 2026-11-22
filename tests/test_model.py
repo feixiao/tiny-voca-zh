@@ -986,3 +986,86 @@ def test_export_model_and_load_model_frontend_check(tmp_path):
     # 4. When check_frontend=False, it loads without raising
     unverified = load_model(mismatched_ckpt, device="cpu", check_frontend=False)
     assert unverified.config.speakers == ("F1", "M1", "F2", "F3")
+
+
+def test_train_cli_main(tmp_path, monkeypatch):
+    import json
+    import sys
+    from tiny_voca_zh.text import phonemize
+    from tiny_voca_zh.train import main as train_main
+    from tiny_voca_zh.infer import load_model, speak
+
+    feats_dir = tmp_path / "features"
+    feats_dir.mkdir()
+    cfg = Config()
+
+    frames = 8
+    feat_data = {
+        "wave": torch.zeros(frames * cfg.hop),
+        "mel": torch.zeros(frames, cfg.n_mels),
+        "prosody": torch.zeros(frames, 3),
+    }
+    torch.save(feat_data, feats_dir / "f0.pt")
+    torch.save(feat_data, feats_dir / "f1.pt")
+
+    p = phonemize("测试训练命令行。")
+    row0 = {
+        "path": str(feats_dir / "f0.pt"),
+        "tokens": list(p.ids),
+        "stress": list(p.stress),
+        "durations": [frames // len(p.ids)] * len(p.ids),
+        "frames": frames,
+        "speaker": "F2",
+    }
+    row0["durations"][-1] += frames - sum(row0["durations"])
+    row1 = dict(row0, path=str(feats_dir / "f1.pt"), speaker="F3")
+
+    train_jsonl = tmp_path / "train.jsonl"
+    with train_jsonl.open("w", encoding="utf-8") as f:
+        f.write(json.dumps(row0) + "\n")
+        f.write(json.dumps(row1) + "\n")
+
+    val_jsonl = tmp_path / "val.jsonl"
+    with val_jsonl.open("w", encoding="utf-8") as f:
+        f.write(json.dumps(row0) + "\n")
+
+    run_out = tmp_path / "run_cli"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tiny-voca-zh-train",
+            "--train", str(train_jsonl),
+            "--validation", str(val_jsonl),
+            "--output", str(run_out),
+            "--steps", "1",
+            "--log-every", "1",
+            "--save-every", "1",
+            "--eval-every", "1",
+            "--device", "cpu",
+            "--seed", "42",
+        ],
+    )
+    train_main()
+
+    # 1. Output files exist
+    assert (run_out / "train_log.jsonl").exists()
+    assert (run_out / "val_log.jsonl").exists()
+    assert (run_out / "checkpoint_000001.pt").exists()
+    assert (run_out / "checkpoint_latest.pt").exists()
+    assert (run_out / "checkpoint_best.pt").exists()
+
+    # 2. Log contents structure
+    t_log = [json.loads(line) for line in (run_out / "train_log.jsonl").read_text().splitlines() if line.strip()]
+    assert len(t_log) == 1
+    assert t_log[0]["step"] == 1
+    assert "base_loss" in t_log[0] and "mel" in t_log[0] and "stft" in t_log[0]
+
+    v_log = [json.loads(line) for line in (run_out / "val_log.jsonl").read_text().splitlines() if line.strip()]
+    assert len(v_log) == 1
+    assert v_log[0]["step"] == 1
+
+    # 3. Model checkpoint loads and synthesizes
+    loaded_model = load_model(run_out / "checkpoint_000001.pt", device="cpu", check_frontend=False)
+    wave_out, _, _ = speak(loaded_model, "训练产出物推理测试。", voice="F2")
+    assert len(wave_out) > 0 and torch.isfinite(wave_out).all()
