@@ -435,10 +435,16 @@ class TinyVocaZh(nn.Module):
         prosody = self.widen_pitch(prosody, frame_mask, pitch_range)
         acoustic = self.decode(prosody_hidden, self.hard_prosody(prosody), frame_mask)
 
-        noise = nn.utils.rnn.pad_sequence([
-            torch.randn(int(n) * self.config.hop, generator=torch.Generator().manual_seed(seed + row))
-            for row, n in enumerate(frame_lengths)
-        ], batch_first=True)
+        if len(frame_lengths) == 1:
+            noise = torch.randn(
+                (1, int(frame_lengths[0]) * self.config.hop),
+                generator=torch.Generator().manual_seed(seed),
+            )
+        else:
+            noise = nn.utils.rnn.pad_sequence([
+                torch.randn(int(n) * self.config.hop, generator=torch.Generator().manual_seed(seed + row))
+                for row, n in enumerate(frame_lengths)
+            ], batch_first=True)
 
         pitch = prosody[..., 0] + pitch_shift
         if pitch_jitter > 0:

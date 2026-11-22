@@ -41,7 +41,7 @@ VOICE_PROFILES = {
     },
     "F2": {
         "speaker_slot": "F1",
-        "speed": 0.98,
+        "speed": 0.985,
         "pitch_shift": -0.3036,
         "pitch_range": 0.95,
         "timbre_tilt": 0.35,
@@ -168,7 +168,7 @@ def _resolve_speaker(model, voice: str) -> int:
     return 0
 
 
-def _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range):
+def _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range, timbre_tilt=None):
     device = next(model.parameters()).device
     tokens = torch.tensor([phones.ids], device=device)
     stress = torch.tensor([phones.stress], device=device)
@@ -180,30 +180,30 @@ def _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range):
     eff_speed = speed * profile.get("speed", 1.0)
     eff_pitch_shift = pitch_shift + profile.get("pitch_shift", 0.0)
     eff_pitch_range = pitch_range * profile.get("pitch_range", 1.0)
-    timbre_tilt = profile.get("timbre_tilt", 0.0)
+    eff_timbre_tilt = profile.get("timbre_tilt", 0.0) if timbre_tilt is None else timbre_tilt
 
     audio, lengths, details = model.synthesize(
         tokens, stress, torch.tensor([len(phones)], device=device),
         speaker, speed=eff_speed, pitch_shift=eff_pitch_shift,
-        seed=seed, pitch_range=eff_pitch_range, timbre_tilt=timbre_tilt
+        seed=seed, pitch_range=eff_pitch_range, timbre_tilt=eff_timbre_tilt
     )
     if not torch.isfinite(audio).all():
         raise RuntimeError("model produced non-finite audio")
     return audio[0, :int(lengths[0])].cpu(), details
 
 
-def speak(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_shift: float = 0.0, seed: int = 0, pitch_range: float = 1.0, peak: float = PEAK):
+def speak(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_shift: float = 0.0, seed: int = 0, pitch_range: float = 1.0, peak: float = PEAK, timbre_tilt: float | None = None):
     """Synthesize speech for a single sentence."""
     phones = phonemize(finished(text))
     if len(phones) > model.config.max_tokens:
         raise ValueError("text is too long for one utterance; use speak_text to split into sentences")
-    wave, details = _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range)
+    wave, details = _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range, timbre_tilt=timbre_tilt)
     if peak is not None:
         wave = limit_peak(wave, peak)
     return wave, phones, details
 
 
-def speak_text(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_shift: float = 0.0, seed: int = 0, pitch_range: float = 1.0, peak: float = PEAK):
+def speak_text(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_shift: float = 0.0, seed: int = 0, pitch_range: float = 1.0, peak: float = PEAK, timbre_tilt: float | None = None):
     """Synthesize speech for text of arbitrary length by joining sentences."""
     sents = sentences(text)
     if not sents:
@@ -220,11 +220,11 @@ def speak_text(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_sh
                 sub_chunks = split_long_clause(sent_finished)
                 for sub in sub_chunks:
                     p = phonemize(finished(sub))
-                    w, d = _voice(model, p, voice, speed, pitch_shift, seed, pitch_range)
+                    w, d = _voice(model, p, voice, speed, pitch_shift, seed, pitch_range, timbre_tilt=timbre_tilt)
                     audio_chunks.append(w)
                     utterances.append(p)
             else:
-                w, d = _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range)
+                w, d = _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range, timbre_tilt=timbre_tilt)
                 audio_chunks.append(w)
                 utterances.append(phones)
         except NothingToPronounce:
@@ -253,6 +253,7 @@ def main():
     parser.add_argument("--speed", type=float, default=1.0)
     parser.add_argument("--pitch-shift", type=float, default=0.0)
     parser.add_argument("--pitch-range", type=float, default=1.0)
+    parser.add_argument("--timbre-tilt", type=float, default=None, help="Acoustic spectral tilt override (-1.0 to 1.0)")
     args = parser.parse_args()
 
     ckpt_path = args.checkpoint or DEFAULT_WEIGHTS
@@ -266,13 +267,13 @@ def main():
     print(f"Synthesizing: {args.text}")
     audio, utts = speak_text(
         model, args.text, voice=args.voice,
-        speed=args.speed, pitch_shift=args.pitch_shift, pitch_range=args.pitch_range
+        speed=args.speed, pitch_shift=args.pitch_shift, pitch_range=args.pitch_range,
+        timbre_tilt=args.timbre_tilt
     )
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     sf.write(str(args.output), audio.numpy(), model.config.sample_rate)
     print(f"Saved clear audio to {args.output} ({len(audio)/model.config.sample_rate:.2f}s, {model.config.sample_rate}Hz)")
-
 
 if __name__ == "__main__":
     main()

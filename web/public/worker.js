@@ -319,7 +319,7 @@ onmessage = async (e) => {
       voiceIdx = 0;
     } else if (v === "F2" || v === "YUJIE" || v === "VIVIAN" || v === "御姐") {
       voiceIdx = 0;
-      defaultSpeed = 0.98;
+      defaultSpeed = 0.985;
       defaultPitchShift = -0.28;
       defaultPitchRange = 0.88;
     } else if (v === "F3" || v === "SHAONV" || v === "MIA" || v === "ANNA" || v === "少女") {
