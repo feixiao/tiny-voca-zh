@@ -283,7 +283,8 @@ def cmd_asr_floor(args) -> int:
     for rec in sanity_rows:
         text = _resolve_text(rec, manifest_map)
         p = phonemize(text)
-        spk_idx = cfg.speakers.index(rec.get("speaker", "F1"))
+        spk_name = rec.get("speaker", "F1")
+        spk_idx = cfg.speakers.index(spk_name) if spk_name in cfg.speakers else 0
         tokens = torch.tensor([p.ids], dtype=torch.long)
         stress = torch.tensor([p.stress], dtype=torch.long)
         lengths = torch.tensor([len(p.ids)], dtype=torch.long)
