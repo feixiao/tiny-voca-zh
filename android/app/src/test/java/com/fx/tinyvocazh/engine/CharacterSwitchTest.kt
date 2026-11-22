@@ -149,4 +149,48 @@ class CharacterSwitchTest {
         val unknown = TtsEngine.resolveVoice("UNKNOWN_SPEAKER")
         assertEquals(f1, unknown)
     }
+
+    @Test
+    fun replayAndStopAudioStateTransitions() {
+        val ui = UiState()
+        var stopped = false
+        val mockPlayer = AudioPlayer(
+            sampleRate = 24000,
+            sinkFactory = { AudioPlayerTest.MockAudioSink() },
+            onStateChange = {}
+        )
+
+        fun stopAudio() {
+            mockPlayer.stop()
+            stopped = true
+            ui.playing = false
+        }
+
+        fun replay() {
+            val r = ui.result ?: return
+            mockPlayer.begin()
+            mockPlayer.add(r.audio)
+            mockPlayer.end()
+            ui.playing = true
+        }
+
+        // 1. replay() when result is null is a safe no-op
+        ui.result = null
+        ui.playing = false
+        replay()
+        assertFalse("Player must not play without result", ui.playing)
+        assertFalse("Player must not be active", mockPlayer.isPlaying)
+
+        // 2. replay() with valid result starts playback
+        ui.result = SynthesisResult(FloatArray(500) { 0.1f }, 1.0f, 0.05f, 0.05f, 24000)
+        replay()
+        assertTrue("UI must report playing", ui.playing)
+        assertTrue("Player must report active playback", mockPlayer.isPlaying)
+
+        // 3. stopAudio() cleanly halts player and resets playing flag
+        stopAudio()
+        assertTrue("Stop must be invoked", stopped)
+        assertFalse("UI must not report playing after stop", ui.playing)
+        assertFalse("Player must not report active after stop", mockPlayer.isPlaying)
+    }
 }

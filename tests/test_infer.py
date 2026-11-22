@@ -55,15 +55,37 @@ def test_split_long_clause():
     assert res4 == ["会议纪要：", "项目进展良好，", "下周上线。"]
 
 def test_limit_peak():
-    # Wave under 0.99
+    # 1. Wave under 0.99 remains unchanged
     w1 = torch.tensor([0.2, -0.5, 0.8])
     assert torch.equal(limit_peak(w1, 0.99), w1)
 
-    # Wave over 0.99
+    # 2. Wave over 0.99 scaled down
     w2 = torch.tensor([0.5, -1.5, 0.2])
     scaled = limit_peak(w2, 0.99)
     assert scaled.abs().max().item() <= 0.99001
+    assert abs(scaled.abs().max().item() - 0.99) < 1e-4
 
+    # 3. All zeros does not divide by zero or yield NaN
+    w_zeros = torch.zeros(100)
+    assert torch.equal(limit_peak(w_zeros, 0.99), w_zeros)
+
+    # 4. Custom peak threshold
+    w_custom = torch.tensor([1.0, -0.8])
+    scaled_custom = limit_peak(w_custom, peak=0.5)
+    assert abs(scaled_custom.abs().max().item() - 0.5) < 1e-4
+
+    # 5. 2D batch tensor peak scaling
+    w_2d = torch.tensor([[0.5, -1.8], [1.2, -0.3]])
+    scaled_2d = limit_peak(w_2d, peak=0.99)
+    assert scaled_2d.abs().max().item() <= 0.99001
+
+    # 6. Peak protection across all 4 personas under extreme pitch modulation
+    cfg = Config()
+    model = TinyVocaZh(cfg).eval()
+    for v in ("F1", "M1", "F2", "F3"):
+        w, _, _ = speak(model, "测试极端音高参数下的峰值限幅保护。", voice=v, pitch_shift=1.5, pitch_range=2.0)
+        assert torch.isfinite(w).all()
+        assert w.abs().max().item() <= 0.99001
 
 def test_speak_single_and_text():
     cfg = Config()
