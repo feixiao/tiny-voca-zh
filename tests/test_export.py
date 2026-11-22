@@ -851,3 +851,42 @@ console.log(JSON.stringify({{
     assert res["yujie"] == res["f2"]
     assert res["shaonv"] == res["f3"]
     assert res["m2"]["voiceIdx"] == 1
+
+
+def test_cross_platform_bundle_metadata_and_frontend_fingerprint_synchronization():
+    import json
+    from tiny_voca_zh.text import frontend_fingerprint
+    from tiny_voca_zh.infer import VOICE_PROFILES, AVAILABLE_VOICES
+
+    repo_root = Path(__file__).resolve().parent.parent
+    fp_expected = frontend_fingerprint()
+
+    config_paths = [
+        repo_root / "weights" / "tiny-voca-zh.json",
+        repo_root / "weights" / "tiny_voca_zh.json",
+        repo_root / "web" / "public" / "assets" / "config.json",
+        repo_root / "web" / "public" / "assets" / "model.json",
+        repo_root / "web" / "public" / "assets" / "metadata.json",
+        repo_root / "android" / "app" / "src" / "main" / "assets" / "config.json",
+    ]
+
+    for p in config_paths:
+        assert p.exists(), f"Configuration file must exist: {p}"
+        data = json.loads(p.read_text(encoding="utf-8"))
+
+        # 1. Frontend fingerprint verification
+        assert data.get("frontend_fingerprint") == fp_expected, f"Fingerprint mismatch in {p}"
+
+        # 2. Available voices contain all 4 target personas
+        assert data.get("available_voices") == list(AVAILABLE_VOICES), f"Available voices mismatch in {p}"
+
+        # 3. Voice profile exact synchronization
+        profiles = data.get("voice_profiles", {})
+        for v in AVAILABLE_VOICES:
+            assert v in profiles, f"Persona {v} missing in {p}"
+            canon = VOICE_PROFILES[v]
+            assert profiles[v]["speaker_slot"] == canon["speaker_slot"]
+            assert abs(profiles[v]["speed"] - canon["speed"]) < 1e-4
+            assert abs(profiles[v]["pitch_shift"] - canon["pitch_shift"]) < 1e-4
+            assert abs(profiles[v]["pitch_range"] - canon["pitch_range"]) < 1e-4
+            assert abs(profiles[v]["timbre_tilt"] - canon["timbre_tilt"]) < 1e-4
