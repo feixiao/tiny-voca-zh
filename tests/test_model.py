@@ -405,15 +405,24 @@ def test_vocoder_uses_target_pitch_during_training():
     assert torch.allclose(recorder.f0, expected)
 
 def test_predict_durations_clamps_punctuation():
-    model = TinyVocaZh(Config())
-    tokens = torch.tensor([[SYMBOL_TO_ID["<bos>"], SYMBOL_TO_ID[","], SYMBOL_TO_ID["a"], SYMBOL_TO_ID["<eos>"]]])
+    torch.manual_seed(42)
+    model = TinyVocaZh(Config()).eval()
+    model.duration.out.bias.data[0] = 3.0
+    tokens = torch.tensor([[SYMBOL_TO_ID["<bos>"], SYMBOL_TO_ID["a"], SYMBOL_TO_ID["b"], SYMBOL_TO_ID[","], SYMBOL_TO_ID["<eos>"]]])
     mask = torch.ones_like(tokens, dtype=torch.bool)
-    hidden = torch.randn(1, 4, model.config.channels)
-    # Test with max_punct_frames=15
-    durs = model.predict_durations(hidden, mask, tokens, speed=1.0, max_punct_frames=15)
-    comma_idx = 1
-    assert durs[0, comma_idx] <= 15
+    hidden = torch.randn(1, 5, model.config.channels)
 
+    # Monotonic speed scaling: faster speed produces fewer frames
+    durs_norm = model.predict_durations(hidden, mask, tokens, speed=1.0)
+    durs_fast = model.predict_durations(hidden, mask, tokens, speed=2.0)
+    durs_slow = model.predict_durations(hidden, mask, tokens, speed=0.5)
+    assert durs_fast.sum() < durs_norm.sum() < durs_slow.sum()
+
+    # Punctuation clamping: slow speed would allocate ~56 frames to comma, clamped to max_punct_frames
+    durs_clamped = model.predict_durations(hidden, mask, tokens, speed=0.5, max_punct_frames=15)
+    comma_idx = 3
+    assert durs_clamped[0, comma_idx] == 15
+    assert durs_slow[0, comma_idx] > 15
 
 def test_quick_train_demo_cli(tmp_path, monkeypatch):
     import sys
