@@ -107,6 +107,18 @@ def test_pinyin_split():
     init, fin, tone = split_pinyin("er4")
     assert init == "" and fin == "er" and tone == 4
 
+    # quan2 -> q, van, 2 (umlaut after j/q/x with -an)
+    init, fin, tone = split_pinyin("quan2")
+    assert init == "q" and fin == "van" and tone == 2
+
+    # Zero-initial semivowels w and y
+    init, fin, tone = split_pinyin("wu3")
+    assert init == "w" and fin == "u" and tone == 3
+    init, fin, tone = split_pinyin("yi1")
+    assert init == "y" and fin == "i" and tone == 1
+    init, fin, tone = split_pinyin("yu3")
+    assert init == "y" and fin == "v" and tone == 3
+
 
 def test_tone_sandhi():
     # 3-3 sandhi: 你好 (3, 3) -> (2, 3)
