@@ -27,6 +27,11 @@ def test_text_normalization():
     assert normalize_numbers("3.1415") == "三点一四一五"
     assert normalize_numbers("电话是13800138000") == "电话是一三八零零一三八零零零"
     assert normalize_numbers("现在是15:30") == "现在是十五点半"
+    assert normalize_numbers("时间是12:00") == "时间是十二点整"
+    assert normalize_numbers("时间是12:15") == "时间是十二点十五分"
+    assert normalize_numbers("商品标价¥100") == "商品标价一百元"
+    assert normalize_numbers("价格是$50") == "价格是五十美元"
+    assert normalize_numbers("概率是1/2") == "概率是二分之一"
 
     # Full text normalization
     res = normalize_text("你好，世界！2026年欢迎您。")
@@ -34,6 +39,9 @@ def test_text_normalization():
     assert "，" not in res  # converted to half-width
     assert "," in res
 
+    # Traditional to simplified Chinese conversion
+    trad = normalize_text("歡迎試用繁體中文轉換！")
+    assert "欢迎试用" in trad and "!" in trad
 
 def test_pinyin_split():
     # hao3 -> h, ao, 3
