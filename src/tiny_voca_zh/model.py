@@ -235,7 +235,6 @@ class SourceFilter(nn.Module):
             anti = 0.5 * (self._take(h[..., c.cep_causal:split], here) + self._take(h[..., c.cep_causal:split], following)) * self.anti_lifter
             causal = torch.cat((causal[..., :1] + h[..., split:].flatten(1).gather(1, sub)[..., None], causal[..., 1:]), dim=-1)
             if timbre_tilt != 0.0:
-                causal = causal.clone()
                 causal[..., 1] = causal[..., 1] + timbre_tilt
             harmonic_response = cepstrum_response(causal, anti, c.synth_fft)
 
