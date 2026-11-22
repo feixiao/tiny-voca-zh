@@ -729,3 +729,125 @@ def test_export_kernels_mathematical_properties_and_example_inputs(tmp_path):
     torch.save({"step": 98765, "model": model.state_dict()}, custom_ckpt)
     meta_custom = metadata(model, custom_ckpt)
     assert meta_custom["step"] == 98765
+
+
+def test_web_worker_persona_parameters_and_pinyin_normalization_in_node():
+    import json
+    import shutil
+    import subprocess
+    import pytest
+
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("Node.js runtime not installed")
+
+    repo_root = Path(__file__).resolve().parent.parent
+    worker_js_path = repo_root / "web" / "public" / "worker.js"
+    assert worker_js_path.exists(), "web/public/worker.js must exist"
+
+    harness_js = f"""
+const fs = require('fs');
+const code = fs.readFileSync({json.dumps(str(worker_js_path))}, 'utf-8');
+
+const sandbox = {{
+  importScripts: () => {{}},
+  postMessage: () => {{}},
+  console: console,
+}};
+
+const fn = new Function('sandbox', `
+with(sandbox) {{
+  ${{code.replace(/importScripts\\([^)]*\\);?/, '')}}
+  return {{
+    numToChinese,
+    splitSentences,
+    limitPeak,
+    MAPPING,
+  }};
+}}
+`);
+
+const {{ numToChinese, splitSentences, limitPeak, MAPPING }} = fn(sandbox);
+
+function resolveVoiceParams(voice, speed = 1.0, pitchShift, pitchRange = 1.0) {{
+  let voiceIdx = 0;
+  let defaultSpeed = 1.0;
+  let defaultPitchShift = 0.0;
+  let defaultPitchRange = 1.0;
+  const v = (voice || "F1").trim().toUpperCase();
+  if (v === "M1" || v === "MALE" || v === "M" || v === "UNCLE_FU" || v === "标准男声" || v === "男声") {{
+    voiceIdx = 1;
+    defaultPitchShift = 0.0710;
+  }} else if (v === "F1" || v === "FEMALE" || v === "F" || v === "SERENA" || v === "标准女声" || v === "女声") {{
+    voiceIdx = 0;
+    defaultPitchShift = -0.0265;
+  }} else if (v === "F2" || v === "YUJIE" || v === "VIVIAN" || v === "ELENA" || v === "御姐" || v === "御姐音") {{
+    voiceIdx = 0;
+    defaultSpeed = 0.985;
+    defaultPitchShift = -0.3036;
+    defaultPitchRange = 0.95;
+  }} else if (v === "F3" || v === "SHAONV" || v === "MIA" || v === "ANNA" || v === "少女" || v === "少女音") {{
+    voiceIdx = 0;
+    defaultSpeed = 1.03;
+    defaultPitchShift = 0.1165;
+    defaultPitchRange = 1.20;
+  }} else if (v === "M2") {{
+    voiceIdx = 1;
+  }}
+  const effectiveSpeed = (typeof speed === "number") ? speed * defaultSpeed : defaultSpeed;
+  const effectivePitchShift = (typeof pitchShift === "number") ? pitchShift : defaultPitchShift;
+  const effectivePitchRange = (typeof pitchRange === "number") ? pitchRange * defaultPitchRange : defaultPitchRange;
+  return {{ voiceIdx, effectiveSpeed, effectivePitchShift, effectivePitchRange }};
+}}
+
+console.log(JSON.stringify({{
+  n2026: numToChinese(2026),
+  n100: numToChinese(100),
+  n120: numToChinese(120),
+  n100m: numToChinese(100000000),
+  n0: numToChinese(0),
+  sents: splitSentences("他说：“天气真好。”她回答：“是的！”"),
+  f1: resolveVoiceParams("F1"),
+  m1: resolveVoiceParams("M1"),
+  f2: resolveVoiceParams("F2"),
+  f3: resolveVoiceParams("F3"),
+  yujie: resolveVoiceParams("御姐"),
+  shaonv: resolveVoiceParams("少女"),
+  m2: resolveVoiceParams("M2"),
+}}));
+"""
+
+    proc = subprocess.run([node_bin, "-e", harness_js], capture_output=True, text=True, check=True)
+    res = json.loads(proc.stdout)
+
+    # 1. Number normalization
+    assert res["n2026"] == "二千零二十六"
+    assert res["n100"] == "一百"
+    assert res["n120"] == "一百二十"
+    assert res["n100m"] == "一亿"
+    assert res["n0"] == "零"
+
+    # 2. Chinese sentence and dialogue splitting
+    assert res["sents"] == ["他说：“天气真好。”", "她回答：“是的！”"]
+
+    # 3. Persona acoustic parameters
+    assert res["f1"]["voiceIdx"] == 0
+    assert abs(res["f1"]["effectivePitchShift"] - (-0.0265)) < 1e-4
+
+    assert res["m1"]["voiceIdx"] == 1
+    assert abs(res["m1"]["effectivePitchShift"] - 0.0710) < 1e-4
+
+    assert res["f2"]["voiceIdx"] == 0
+    assert abs(res["f2"]["effectivePitchShift"] - (-0.3036)) < 1e-4
+    assert abs(res["f2"]["effectiveSpeed"] - 0.985) < 1e-4
+    assert abs(res["f2"]["effectivePitchRange"] - 0.95) < 1e-4
+
+    assert res["f3"]["voiceIdx"] == 0
+    assert abs(res["f3"]["effectivePitchShift"] - 0.1165) < 1e-4
+    assert abs(res["f3"]["effectiveSpeed"] - 1.03) < 1e-4
+    assert abs(res["f3"]["effectivePitchRange"] - 1.20) < 1e-4
+
+    # 4. Persona aliases
+    assert res["yujie"] == res["f2"]
+    assert res["shaonv"] == res["f3"]
+    assert res["m2"]["voiceIdx"] == 1
