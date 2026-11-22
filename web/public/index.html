@@ -208,7 +208,7 @@
     statusEl.textContent = "正在逐句合成音频…";
 
     const voice = getSelectedVoice();
-    const defaultPitchShift = (voice === "M1") ? -0.2 : 0.0;
+    const defaultPitchShift = (voice === "M1") ? -0.1 : 0.0;
 
     worker.postMessage({
       type: "speak",

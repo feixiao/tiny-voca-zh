@@ -321,7 +321,7 @@ onmessage = async (e) => {
       console.warn("Voice F2 is not yet trained in current checkpoint; falling back to F1.");
       voiceIdx = 0;
     }
-    const defaultPitchShift = (voiceIdx === 1) ? -0.2 : 0.0;
+    const defaultPitchShift = (voiceIdx === 1) ? -0.1 : 0.0;
     const effectivePitchShift = (typeof pitchShift === "number") ? pitchShift : defaultPitchShift;
     let fullAudio = [];
     let totalSamples = 0;
