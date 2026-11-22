@@ -3,7 +3,7 @@ from tiny_voca_zh.text import (
     phonemize, SYMBOLS, SYMBOL_TO_ID, NothingToPronounce, BOS, EOS,
     frontend_identity, frontend_fingerprint, FRONTEND_VERSION
 )
-from tiny_voca_zh.tn import normalize_text, normalize_numbers
+from tiny_voca_zh.tn import normalize_text, normalize_numbers, normalize_punctuation, num_to_chinese_int
 from tiny_voca_zh.g2p import g2p, split_pinyin, apply_tone_sandhi
 
 
@@ -83,6 +83,17 @@ def test_text_normalization():
     # Traditional to simplified Chinese conversion
     trad = normalize_text("歡迎試用繁體中文轉換！")
     assert "欢迎试用" in trad and "!" in trad
+
+    # Negative and large integer conversions
+    assert num_to_chinese_int(-42) == "负四十二"
+    assert num_to_chinese_int(100000000) == "一亿"
+    assert num_to_chinese_int(1000000000000) == "一兆"
+    assert normalize_numbers("负15度") == "负十五度"
+
+    # Punctuation collapsing and dialogue quotation
+    assert normalize_punctuation("你好，，，世界！！！？？？。。。") == "你好,世界!?."
+    assert normalize_punctuation('她说：“好的——没问题……”') == '她说:"好的——没问题…"'
+    assert normalize_text("") == ""
 
 def test_pinyin_split():
     # hao3 -> h, ao, 3
@@ -192,6 +203,14 @@ def test_tone_sandhi():
     assert p_diyi[2] == ("y", 1)
     assert p_diyi[3] == ("i", 1)
 
+    # 3字连读三声变调（2, 2, 3）
+    p_zhan = g2p("展览馆")
+    assert [t[1] for t in p_zhan] == [2, 2, 2, 2, 3, 3]
+
+    # 亲属称谓叠词轻声
+    p_mama = g2p("妈妈")
+    assert p_mama[2:] == [("m", 5), ("a", 5)]
+
 def test_phonemize():
     p = phonemize("你好，中国！")
     assert p.tokens[0] == BOS
@@ -226,6 +245,11 @@ def test_phonemize():
     p_ying = phonemize("英")
     assert p_yin.tokens != p_ying.tokens
     assert "in" in p_yin.tokens and "ing" in p_ying.tokens
+
+    # 疑问语气助词与标点
+    p_chi = phonemize("你吃了吗？")
+    assert p_chi.tokens == ('<bos>', 'n', 'i', 'ch', 'ir', 'l', 'e', 'm', 'a', '?', '<eos>')
+    assert p_chi.tones == (0, 3, 3, 1, 1, 5, 5, 5, 5, 0, 0)
 
 
 def test_nothing_to_pronounce():
