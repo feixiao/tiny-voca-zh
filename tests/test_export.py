@@ -173,3 +173,17 @@ def test_onnx_runtime_all_four_voices_synthesis(tmp_path):
         assert audio.ndim == 2 and audio.shape[0] == 1 and audio.shape[1] > 0
         assert np.isfinite(audio).all()
         assert durs.shape == tokens.shape and np.all(durs >= 1)
+
+def test_web_worker_alias_and_profile_synchronization():
+    from tiny_voca_zh.infer import VOICE_PROFILES, VOICE_ALIASES
+    worker_path = Path(__file__).resolve().parent.parent / "web" / "public" / "worker.js"
+    assert worker_path.exists(), "web/public/worker.js must exist"
+    content = worker_path.read_text(encoding="utf-8")
+
+    for alias in ("F1", "SERENA", "标准女声", "M1", "UNCLE_FU", "标准男声", "F2", "YUJIE", "VIVIAN", "御姐", "御姐音", "F3", "SHAONV", "MIA", "少女", "少女音"):
+        assert f'"{alias}"' in content or f"'{alias}'" in content, f"Missing alias {alias} in worker.js"
+
+    for spk in ("F1", "M1", "F2", "F3"):
+        prof = VOICE_PROFILES[spk]
+        ps_str = f"{prof['pitch_shift']:.4f}"
+        assert ps_str in content, f"Pitch shift {ps_str} for {spk} must be in worker.js"

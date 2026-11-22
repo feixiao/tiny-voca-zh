@@ -311,7 +311,7 @@ onmessage = async (e) => {
     let defaultSpeed = 1.0;
     let defaultPitchShift = 0.0;
     let defaultPitchRange = 1.0;
-    const v = (voice || "F1").toUpperCase();
+    const v = (voice || "F1").trim().toUpperCase();
     if (v === "M1" || v === "MALE" || v === "M" || v === "UNCLE_FU" || v === "标准男声" || v === "男声") {
       voiceIdx = 1;
       defaultPitchShift = 0.0710;
