@@ -14,6 +14,32 @@ def test_model_parameters():
     # Should be approximately 4.54M parameters
     assert 4_400_000 < total_params < 4_700_000
 
+def test_config_invariants_and_serialization():
+    from dataclasses import FrozenInstanceError
+    from tiny_voca_zh.config import CHECKPOINT_FORMAT, ANNOTATION_VERSION
+
+    assert CHECKPOINT_FORMAT == 4
+    assert ANNOTATION_VERSION == 3
+
+    cfg = Config(speakers=("F1", "M1", "F2", "F3"))
+    with pytest.raises((FrozenInstanceError, AttributeError)):
+        cfg.sample_rate = 16000
+
+    d = cfg.to_dict()
+    assert isinstance(d["speakers"], list)
+    assert d["speakers"] == ["F1", "M1", "F2", "F3"]
+    assert d["sample_rate"] == 24000
+
+    d["obsolete_historical_field"] = "should_be_ignored"
+    cfg_loaded = Config.from_dict(d)
+    assert cfg_loaded == cfg
+    assert isinstance(cfg_loaded.speakers, tuple)
+    assert not hasattr(cfg_loaded, "obsolete_historical_field")
+
+    fp = cfg.acoustic_fingerprint
+    assert isinstance(fp, str) and len(fp) == 64
+    assert fp == cfg.acoustic_fingerprint
+
 
 def test_pulse_train():
     f0 = torch.tensor([[150.0, 160.0, 170.0, 180.0]])
