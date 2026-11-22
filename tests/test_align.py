@@ -257,3 +257,30 @@ def test_compute_frame_energy_and_valley():
     v_start, v_end = valley
     assert v_start >= 18 and v_end <= 37
     assert v_end - v_start >= 10
+
+def test_align_audio_durations_female_personas():
+    cfg = Config()
+
+    # 1. Mature female / 御姐 (F2) representative sentence with 185 Hz synthetic carrier
+    text_f2 = "职场如战场，决策需要理智与远见。"
+    p_f2 = phonemize(text_f2)
+    tokens_f2 = list(p_f2.tokens)
+    samples_f2 = cfg.sample_rate * 3
+    audio_f2 = (0.5 * np.sin(2 * np.pi * 185.0 * np.arange(samples_f2) / cfg.sample_rate)).astype(np.float32)
+    total_frames_f2 = int(np.ceil(len(audio_f2) / cfg.hop))
+    durations_f2 = align_audio_durations(audio_f2, cfg.sample_rate, cfg.hop, tokens_f2, text_f2, asr_model=None)
+    assert len(durations_f2) == len(tokens_f2)
+    assert sum(durations_f2) == total_frames_f2
+    assert all(d >= 1 for d in durations_f2)
+
+    # 2. Young girl / 少女 (F3) representative sentence with 285 Hz synthetic carrier
+    text_f3 = "今天天气真好呀，我们一起去公园散步吧！"
+    p_f3 = phonemize(text_f3)
+    tokens_f3 = list(p_f3.tokens)
+    samples_f3 = cfg.sample_rate * 3
+    audio_f3 = (0.5 * np.sin(2 * np.pi * 285.0 * np.arange(samples_f3) / cfg.sample_rate)).astype(np.float32)
+    total_frames_f3 = int(np.ceil(len(audio_f3) / cfg.hop))
+    durations_f3 = align_audio_durations(audio_f3, cfg.sample_rate, cfg.hop, tokens_f3, text_f3, asr_model=None)
+    assert len(durations_f3) == len(tokens_f3)
+    assert sum(durations_f3) == total_frames_f3
+    assert all(d >= 1 for d in durations_f3)
