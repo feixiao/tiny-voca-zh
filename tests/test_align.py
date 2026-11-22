@@ -5,6 +5,9 @@ import torch
 from tiny_voca_zh.align import (
     AlignmentSettings,
     _align_chars_dp,
+    _char_pinyin_base,
+    _compute_frame_energy,
+    _find_energy_valley,
     align_audio_durations,
     ctc_viterbi,
     path_to_durations,
@@ -225,3 +228,32 @@ def test_align_audio_durations_preserves_long_comma_pause():
     comma_idx = tokens.index(",")
     # Must NOT truncate 60-frame real pause down to 36 frames
     assert durations[comma_idx] >= 55, f"Long pause truncated to {durations[comma_idx]} frames"
+
+
+def test_char_pinyin_base():
+    assert _char_pinyin_base("你") == "ni"
+    assert _char_pinyin_base("好") == "hao"
+    assert _char_pinyin_base("姐") == "jie"
+    assert _char_pinyin_base("妹") == "mei"
+    assert _char_pinyin_base("A") == "a"
+    assert _char_pinyin_base(",") == ","
+
+
+def test_compute_frame_energy_and_valley():
+    total_frames = 50
+    hop = 256
+    audio = np.zeros(total_frames * hop, dtype=np.float32)
+    t = np.arange(total_frames * hop) / 24000
+    tone = 0.5 * np.sin(2 * np.pi * 300.0 * t)
+    audio[0 : 20 * hop] = tone[0 : 20 * hop]
+    audio[35 * hop : 50 * hop] = tone[35 * hop : 50 * hop]
+
+    energy = _compute_frame_energy(audio, hop, total_frames, prosody=None)
+    assert len(energy) == total_frames
+    assert energy[:20].mean() > energy[20:35].mean()
+
+    valley = _find_energy_valley(energy, lo=15, hi=40, anchor=25.0, threshold=float(energy.mean() - 1.0))
+    assert valley is not None
+    v_start, v_end = valley
+    assert v_start >= 18 and v_end <= 37
+    assert v_end - v_start >= 10
