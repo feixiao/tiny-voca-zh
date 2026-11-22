@@ -1,5 +1,8 @@
+import json
+from pathlib import Path
 import torch
-from tiny_voca_zh.data import continuous_pitch, BucketSampler, collate
+from tiny_voca_zh.config import Config
+from tiny_voca_zh.data import continuous_pitch, BucketSampler, collate, AnnotatedDataset
 from tiny_voca_zh.annotate import distribute_durations
 from tiny_voca_zh.text import PHONE_IDS
 
@@ -68,10 +71,77 @@ def test_collate_function():
         "prosody": torch.randn(7, 3),
         "pitch_trusted": torch.ones(7),
     }
+    item4 = {
+        "tokens": torch.tensor([1, 16, 17, 18, 2]),
+        "tones": torch.tensor([0, 1, 2, 3, 0]),
+        "durations": torch.tensor([1, 2, 2, 2, 1]),
+        "speaker": 3,
+        "wave": torch.randn(8 * 256),
+        "mel": torch.randn(8, 80),
+        "prosody": torch.randn(8, 3),
+        "pitch_trusted": torch.ones(8),
+    }
 
-    batch = collate([item1, item2, item3])
-    assert batch["tokens"].shape == (3, 4)
-    assert batch["tones"].shape == (3, 4)
-    assert batch["token_lengths"].tolist() == [3, 4, 3]
-    assert batch["frame_lengths"].tolist() == [6, 8, 7]
-    assert batch["speakers"].tolist() == [0, 1, 2]
+    batch = collate([item1, item2, item3, item4])
+    assert batch["tokens"].shape == (4, 5)
+    assert batch["tones"].shape == (4, 5)
+    assert batch["token_lengths"].tolist() == [3, 4, 3, 5]
+    assert batch["frame_lengths"].tolist() == [6, 8, 7, 8]
+    assert batch["speakers"].tolist() == [0, 1, 2, 3]
+
+
+def test_annotated_dataset_multi_speaker(tmp_path):
+    feat_dir = tmp_path / "features"
+    feat_dir.mkdir(parents=True, exist_ok=True)
+
+    speakers = ["F1", "M1", "F2", "F3"]
+    rows = []
+    for idx, spk in enumerate(speakers):
+        feat_file = feat_dir / f"utt_{idx}.pt"
+        frames = 10
+        torch.save({
+            "wave": torch.randn(frames * 256),
+            "mel": torch.randn(frames, 80),
+            "prosody": torch.stack([
+                torch.full((frames,), 0.2),
+                torch.ones(frames),
+                torch.zeros(frames),
+            ], dim=-1),
+        }, feat_file)
+
+        rows.append({
+            "path": f"features/utt_{idx}.pt",
+            "tokens": [1, 10, 2],
+            "tones": [0, 1, 0],
+            "durations": [2, 6, 2],
+            "frames": frames,
+            "speaker": spk,
+        })
+
+    manifest_path = tmp_path / "train.jsonl"
+    with manifest_path.open("w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+
+    # Test with custom 4-speaker configuration (F1, M1, F2, F3)
+    cfg_custom = Config(speakers=("F1", "M1", "F2", "F3"))
+    dataset_custom = AnnotatedDataset(manifest_path, cfg_custom, acoustic_root=tmp_path)
+    assert len(dataset_custom) == 4
+
+    for idx in range(4):
+        item = dataset_custom[idx]
+        assert item["speaker"] == idx
+        assert item["tokens"].tolist() == [1, 10, 2]
+        assert item["durations"].tolist() == [2, 6, 2]
+        assert torch.isfinite(item["wave"]).all()
+        assert torch.isfinite(item["mel"]).all()
+        assert torch.isfinite(item["prosody"]).all()
+
+    # Test with default Config where speakers are (F1, M1, F2, M2)
+    # F3 is not in default speakers tuple, so it safely falls back to slot 0 (F1)
+    cfg_default = Config()
+    dataset_default = AnnotatedDataset(manifest_path, cfg_default, acoustic_root=tmp_path)
+    assert dataset_default[0]["speaker"] == 0  # F1
+    assert dataset_default[1]["speaker"] == 1  # M1
+    assert dataset_default[2]["speaker"] == 2  # F2
+    assert dataset_default[3]["speaker"] == 0  # F3 fallback to slot 0
