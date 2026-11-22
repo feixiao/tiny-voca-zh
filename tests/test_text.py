@@ -277,6 +277,18 @@ def test_persona_sample_dialogue_phonemization():
     # Particle tone reduction check on F3
     p_f3 = phonemize(dialogues["F3"])
     assert 5 in p_f3.stress  # Particles like "呀" and "吧" must reduce to neutral tone (5)
+    # Extended realistic dialogues containing numbers, currency, dates, and percentages
+    extended_dialogues = {
+        "F2": "截至2026年11月，公司年营业额增长了38.5%，净利润超过5000万元。",
+        "F3": "哇，这家奶茶店只要15元一杯，第二杯半价只要7.5元，好划算呀！",
+    }
+    p_ext_f2 = phonemize(extended_dialogues["F2"])
+    p_ext_f3 = phonemize(extended_dialogues["F3"])
+    assert UNK not in p_ext_f2.tokens and UNK not in p_ext_f3.tokens
+    assert p_ext_f2.tokens[0] == BOS and p_ext_f2.tokens[-1] == EOS
+    assert p_ext_f3.tokens[0] == BOS and p_ext_f3.tokens[-1] == EOS
+    assert set(p_ext_f2.stress).issuperset({1, 2, 3, 4})
+    assert set(p_ext_f3.stress).issuperset({1, 2, 3, 4, 5})
 def test_build_text_zh_cli_main(tmp_path, monkeypatch):
     import json
     import sys
