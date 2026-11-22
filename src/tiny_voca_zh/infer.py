@@ -257,6 +257,7 @@ def main():
     parser = argparse.ArgumentParser(description="Mandarin Chinese Text-to-Speech CLI (tiny-voca-zh)")
     parser.add_argument("--checkpoint", type=Path, default=None, help="Path to .pt checkpoint")
     parser.add_argument("--text", type=str, default="你好！欢迎使用汉语超轻量级语音合成系统。")
+    parser.add_argument("--text-file", type=Path, default=None, help="Path to plain text file to speak")
     parser.add_argument(
         "--voice",
         type=str,
@@ -278,9 +279,15 @@ def main():
         print("[WARNING] Trained checkpoint not found. Using initialized model.")
         model = TinyVocaZh(Config()).eval()
 
-    print(f"Synthesizing: {args.text}")
+    if args.text_file and args.text_file.exists():
+        raw_text = args.text_file.read_text(encoding="utf-8").strip()
+    else:
+        raw_text = args.text
+
+    display_text = raw_text[:60] + "..." if len(raw_text) > 60 else raw_text
+    print(f"Synthesizing: {display_text}")
     audio, utts = speak_text(
-        model, args.text, voice=args.voice,
+        model, raw_text, voice=args.voice,
         speed=args.speed, pitch_shift=args.pitch_shift, pitch_range=args.pitch_range,
         timbre_tilt=args.timbre_tilt
     )

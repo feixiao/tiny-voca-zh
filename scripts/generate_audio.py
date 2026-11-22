@@ -12,7 +12,8 @@ from tiny_voca_zh.model import TinyVocaZh
 
 def main():
     parser = argparse.ArgumentParser(description="Generate audio with tiny-voca-zh")
-    parser.add_argument("--text", type=str, required=True, help="Text to speak")
+    parser.add_argument("--text", type=str, default=None, help="Text to speak")
+    parser.add_argument("--text-file", type=Path, default=None, help="Path to text file containing text to speak")
     parser.add_argument("--checkpoint", type=Path, default=None)
     parser.add_argument("--output", type=Path, default=Path("output.wav"))
     parser.add_argument(
@@ -26,6 +27,13 @@ def main():
     parser.add_argument("--pitch-range", type=float, default=1.0)
     parser.add_argument("--timbre-tilt", type=float, default=None, help="Spectral tilt override (-1.0 to 1.0)")
     args = parser.parse_args()
+    if args.text_file and args.text_file.exists():
+        text = args.text_file.read_text(encoding="utf-8").strip()
+    elif args.text is not None:
+        text = args.text
+    else:
+        parser.error("either --text or --text-file must be provided")
+
     cfg = Config()
     if args.checkpoint and args.checkpoint.exists():
         model = load_model(args.checkpoint, "cpu", check_frontend=False)
@@ -33,7 +41,7 @@ def main():
         model = TinyVocaZh(cfg).eval()
 
     wave, _ = speak_text(
-        model, args.text, voice=args.voice,
+        model, text, voice=args.voice,
         speed=args.speed, pitch_shift=args.pitch_shift, pitch_range=args.pitch_range,
         timbre_tilt=args.timbre_tilt
     )

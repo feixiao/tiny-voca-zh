@@ -217,6 +217,18 @@ def test_infer_cli_main(tmp_path, monkeypatch):
     ])
     main()
     assert out_tilt.exists() and out_tilt.stat().st_size > 1000
+
+    txt_file = tmp_path / "script.txt"
+    txt_file.write_text("从文本文件读取并合成语音测试。", encoding="utf-8")
+    out_txt = tmp_path / "from_file.wav"
+    monkeypatch.setattr("sys.argv", [
+        "tiny-voca-zh-speak",
+        "--text-file", str(txt_file),
+        "--voice", "F2",
+        "--output", str(out_txt)
+    ])
+    main()
+    assert out_txt.exists() and out_txt.stat().st_size > 1000
 def test_generate_audio_cli(tmp_path, monkeypatch):
     import sys
     from pathlib import Path
@@ -248,6 +260,18 @@ def test_generate_audio_cli(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.argv", ["generate_audio.py", "--text", "生成倾斜微调音频测试。", "--voice", "F2", "--timbre-tilt", "0.4", "--output", str(out_wav_tilt)])
     gen_main()
     assert out_wav_tilt.exists() and out_wav_tilt.stat().st_size > 1000
+
+    txt_file_gen = tmp_path / "script_gen.txt"
+    txt_file_gen.write_text("从文本文件批量生成音频测试。", encoding="utf-8")
+    out_wav_file = tmp_path / "gen_from_file.wav"
+    monkeypatch.setattr("sys.argv", [
+        "generate_audio.py",
+        "--text-file", str(txt_file_gen),
+        "--voice", "F3",
+        "--output", str(out_wav_file)
+    ])
+    gen_main()
+    assert out_wav_file.exists() and out_wav_file.stat().st_size > 1000
 def test_evaluate_script_cli(tmp_path, monkeypatch):
     import json
     import sys
