@@ -365,4 +365,5 @@ def test_quick_train_demo_cli(tmp_path, monkeypatch):
     assert "model" in ckpt
     assert "config" in ckpt
     assert tuple(ckpt["config"]["speakers"]) == ("F1", "M1", "F2", "F3")
-    assert ckpt["model"]["voices.weight"].shape[0] == 4
+    assert ckpt["model"]["voices.weight"].shape == (4, 192)
+    assert ckpt["model"]["frame_voices.weight"].shape == (4, 192)
