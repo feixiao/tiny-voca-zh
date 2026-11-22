@@ -255,3 +255,24 @@ def test_multi_platform_config_profile_synchronization():
             assert abs(p_disk["speed"] - p_py["speed"]) < 1e-4, f"Speed mismatch for {spk} in {cfg_path}"
             assert abs(p_disk["pitch_range"] - p_py["pitch_range"]) < 1e-4, f"Pitch range mismatch for {spk} in {cfg_path}"
             assert abs(p_disk.get("timbre_tilt", 0.0) - p_py.get("timbre_tilt", 0.0)) < 1e-4, f"Timbre tilt mismatch for {spk} in {cfg_path}"
+def test_android_engine_profile_and_alias_synchronization():
+    from tiny_voca_zh.infer import VOICE_PROFILES
+    kt_path = Path(__file__).resolve().parent.parent / "android" / "app" / "src" / "main" / "java" / "com" / "fx" / "tinyvocazh" / "engine" / "TtsEngine.kt"
+    assert kt_path.exists(), f"Android TtsEngine.kt must exist at {kt_path}"
+    content = kt_path.read_text(encoding="utf-8")
+
+    # Verify all primary aliases
+    for alias in ("F1", "SERENA", "标准女声", "M1", "UNCLE_FU", "标准男声", "F2", "YUJIE", "VIVIAN", "御姐", "御姐音", "F3", "SHAONV", "MIA", "少女", "少女音"):
+        assert f'"{alias}"' in content or f'"{alias.upper()}"' in content or alias in content, f"Missing alias {alias} in TtsEngine.kt"
+
+    # Verify acoustic parameter string parity
+    for spk in ("F1", "M1", "F2", "F3"):
+        prof = VOICE_PROFILES[spk]
+        ps_str = f"{prof['pitch_shift']:.4f}f"
+        assert ps_str in content, f"Pitch shift {ps_str} for {spk} must be in TtsEngine.kt"
+        if "speed" in prof and prof["speed"] != 1.0:
+            sp_str = f"{prof['speed']}f"
+            assert sp_str in content, f"Speed scale {sp_str} for {spk} must be in TtsEngine.kt"
+        if "pitch_range" in prof and prof["pitch_range"] != 1.0:
+            pr_str = f"{prof['pitch_range']:.2f}f"
+            assert pr_str in content, f"Pitch range {pr_str} for {spk} must be in TtsEngine.kt"

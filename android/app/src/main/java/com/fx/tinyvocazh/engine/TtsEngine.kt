@@ -126,11 +126,12 @@ class TtsEngine(context: Context, private val onProgress: (Float, String) -> Uni
         /** Resolves voice profile parameters (speaker slot, speed scale, pitch shift & range). */
         fun resolveVoice(voice: String): VoiceConfig {
             return when (voice.trim().uppercase()) {
+                "F1", "FEMALE", "F", "SERENA", "标准女声", "女声" -> VoiceConfig(voiceIdx = 0, pitchShift = -0.0265f)
                 "M1", "MALE", "M", "UNCLE_FU", "标准男声", "男声" -> VoiceConfig(voiceIdx = 1, pitchShift = 0.0710f)
                 "F2", "YUJIE", "VIVIAN", "ELENA", "御姐", "御姐音" -> VoiceConfig(voiceIdx = 0, speedScale = 0.985f, pitchShift = -0.3036f, pitchRange = 0.95f)
                 "F3", "SHAONV", "MIA", "ANNA", "少女", "少女音" -> VoiceConfig(voiceIdx = 0, speedScale = 1.03f, pitchShift = 0.1165f, pitchRange = 1.20f)
                 "M2" -> VoiceConfig(voiceIdx = 1)
-                else -> VoiceConfig(voiceIdx = 0, pitchShift = -0.0265f) // F1 standard female
+                else -> VoiceConfig(voiceIdx = 0, pitchShift = -0.0265f) // F1 standard female fallback
             }
         }
     }
