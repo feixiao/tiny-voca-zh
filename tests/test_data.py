@@ -167,6 +167,19 @@ def test_collate_function():
     assert batch["token_lengths"].tolist() == [3, 4, 3, 5]
     assert batch["frame_lengths"].tolist() == [6, 8, 7, 8]
     assert batch["speakers"].tolist() == [0, 1, 2, 3]
+    assert batch["stress"].shape == (4, 5)
+    assert batch["wave"].shape == (4, 8 * 256)
+    assert batch["mel"].shape == (4, 8, 80)
+    assert batch["prosody"].shape == (4, 8, 3)
+    assert batch["pitch_trusted"].shape == (4, 8)
+    assert batch["durations"].shape == (4, 5)
+
+    # Padding invariants: padded tokens and frames are strictly zero
+    assert batch["tokens"][0, 3:].tolist() == [0, 0]
+    assert batch["durations"][0, 3:].tolist() == [0, 0]
+    assert batch["mel"][0, 6:].abs().sum().item() == 0.0
+    assert batch["pitch_trusted"][0, 6:].tolist() == [0.0, 0.0]
+    assert batch["wave"][0, 6 * 256:].abs().sum().item() == 0.0
 
 
 def test_annotated_dataset_multi_speaker(tmp_path):
