@@ -127,6 +127,16 @@ def test_vocoder_synthesis():
     low_neg = (fft_neg[0, :mid].abs().sum() / fft_neg[0].abs().sum().clamp_min(1e-6)).item()
     assert low_pos > low_neg, f"Expected low_pos ({low_pos:.4f}) > low_neg ({low_neg:.4f})"
 
+    # Pure unvoiced noise excitation
+    wave_unvoiced = model.vocoder(hidden, f0, lengths, voiced=torch.zeros(1, frames))
+    assert wave_unvoiced.shape == (1, frames * cfg.hop) and torch.isfinite(wave_unvoiced).all()
+
+    # Persona combination synthesis: F2 (185 Hz, tilt=+0.35) and F3 (285 Hz, tilt=-0.52) with active voicing
+    wave_combo_f2 = model.vocoder(hidden, torch.full((1, frames), 185.0), lengths, voiced=torch.ones(1, frames), timbre_tilt=0.35)
+    wave_combo_f3 = model.vocoder(hidden, torch.full((1, frames), 285.0), lengths, voiced=torch.ones(1, frames), timbre_tilt=-0.52)
+    assert wave_combo_f2.shape == (1, frames * cfg.hop) and torch.isfinite(wave_combo_f2).all()
+    assert wave_combo_f3.shape == (1, frames * cfg.hop) and torch.isfinite(wave_combo_f3).all()
+
 def test_model_synthesize():
     cfg = Config()
     model = TinyVocaZh(cfg).eval()
