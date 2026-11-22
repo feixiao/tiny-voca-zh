@@ -595,3 +595,41 @@ def test_pinyin_zero_initials_and_ascii_umlaut_variants():
     assert split_pinyin("yi1") == ("y", "i", 1)
     assert split_pinyin("yu3") == ("y", "v", 3)
     assert split_pinyin("yuan2") == ("y", "van", 2)
+
+
+def test_text_normalization_punctuation_brackets_and_collapse_invariants():
+    from tiny_voca_zh.tn import normalize_punctuation, normalize_text
+    from tiny_voca_zh.text import phonemize
+
+    # 1. Punctuation collapse & bracket normalization
+    raw_punct = "《三体》【科幻小说】（刘慈欣）：好书！！！真的？？？。。。是的，，"
+    norm_p = normalize_punctuation(raw_punct)
+    assert "《" not in norm_p and "》" not in norm_p
+    assert "【" not in norm_p and "】" not in norm_p
+    assert "!" in norm_p and "!!!" not in norm_p
+    assert "?" in norm_p and "???" not in norm_p
+    assert "." in norm_p and "..." not in norm_p
+    assert "," in norm_p and ",," not in norm_p
+
+    # 2. Chinese enumeration commas and range dashes
+    raw_list = "苹果、香蕉、橙子～西瓜-哈密瓜"
+    norm_list = normalize_punctuation(raw_list)
+    assert "、" not in norm_list
+    assert norm_list == "苹果,香蕉,橙子—西瓜—哈密瓜"
+
+    # 3. Stripping unsupported noisy symbols and emojis
+    noisy = "特价@关注#微信群😀！"
+    norm_noisy = normalize_punctuation(noisy)
+    assert "@" not in norm_noisy and "#" not in norm_noisy and "😀" not in norm_noisy
+    assert norm_noisy == "特价关注微信群!"
+
+    # 4. End-to-end phonemization of mixed currency, discount, and collapsed punctuation
+    p = phonemize("【促销】原价¥99.9，现打5折！！！")
+    assert p.tokens[0] == "<bos>" and p.tokens[-1] == "<eos>"
+    assert len(p.tokens) == len(p.ids) == len(p.stress) == len(p.tones)
+    assert "(" in p.tokens and ")" in p.tokens
+    assert "!" in p.tokens and "," in p.tokens
+    # All punctuation tokens have stress == 0
+    for tok, str_val in zip(p.tokens, p.stress):
+        if tok in (",", ".", "?", "!", ";", ":", '"', "'", "(", ")", "—", "…", "<bos>", "<eos>"):
+            assert str_val == 0
