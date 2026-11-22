@@ -1378,3 +1378,59 @@ def test_model_widen_pitch_wobble_pause_gate_and_bounds():
 
     with pytest.raises(ValueError, match="pitch_shift finite"):
         model.synthesize(tokens, stress, lengths, speakers, pitch_shift=float("nan"))
+
+
+def test_model_expand_invariants_and_rope_relative_shift():
+    import pytest
+    import torch
+    from tiny_voca_zh.config import Config
+    from tiny_voca_zh.model import TinyVocaZh, rotary_table, rotate
+
+    cfg = Config(speakers=("F1", "M1", "F2", "F3"))
+    model = TinyVocaZh(cfg).eval()
+
+    # 1. model.expand invalid duration guard rails
+    hidden = torch.randn(1, 2, cfg.channels)
+    speakers = torch.tensor([0])
+
+    # Negative duration
+    token_mask = torch.ones(1, 2, dtype=torch.bool)
+    with pytest.raises(ValueError, match="invalid durations"):
+        model.expand(hidden, torch.tensor([[3, -1]]), token_mask, speakers)
+
+    # Non-zero duration on masked padding position
+    mask_with_pad = torch.tensor([[True, False]])
+    with pytest.raises(ValueError, match="invalid durations"):
+        model.expand(hidden, torch.tensor([[3, 2]]), mask_with_pad, speakers)
+
+    # Zero total frames
+    with pytest.raises(ValueError, match="utterance has no frames"):
+        model.expand(hidden, torch.tensor([[0, 0]]), token_mask, speakers)
+
+    # Mismatched duration shape
+    with pytest.raises(ValueError, match="invalid durations"):
+        model.expand(hidden, torch.tensor([[3, 2, 1]]), token_mask, speakers)
+
+    # 2. RoPE position 0 identity and relative shift dot-product invariance
+    t_len, width = 8, 32
+    x = torch.randn(2, t_len, width)
+    table = rotary_table(t_len, width, x.device)
+    rx = rotate(x, table)
+
+    # Position 0 must be an exact identity (angle = 0, cos=1, sin=0)
+    assert torch.allclose(rx[:, 0, :], x[:, 0, :], atol=1e-6)
+
+    # Dot product between rotated vectors depends only on relative shift (m - n)
+    q_const = torch.randn(1, 1, 1, width).expand(1, 1, t_len, width)
+    k_const = torch.randn(1, 1, 1, width).expand(1, 1, t_len, width)
+    q_rot = rotate(q_const, table)
+    k_rot = rotate(k_const, table)
+
+    dot_1_0 = (q_rot[0, 0, 1] * k_rot[0, 0, 0]).sum()
+    dot_3_2 = (q_rot[0, 0, 3] * k_rot[0, 0, 2]).sum()
+    dot_5_4 = (q_rot[0, 0, 5] * k_rot[0, 0, 4]).sum()
+    dot_7_6 = (q_rot[0, 0, 7] * k_rot[0, 0, 6]).sum()
+
+    assert torch.allclose(dot_1_0, dot_3_2, atol=1e-5)
+    assert torch.allclose(dot_1_0, dot_5_4, atol=1e-5)
+    assert torch.allclose(dot_1_0, dot_7_6, atol=1e-5)
