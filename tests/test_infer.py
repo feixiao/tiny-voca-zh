@@ -137,6 +137,13 @@ def test_resolve_speaker_and_restrictions():
     assert _resolve_speaker(model, "少女") == 0
     assert _resolve_speaker(model, "少女音") == 0
 
+    from tiny_voca_zh.infer import resolve_voice_profile
+    prof_f2 = resolve_voice_profile("F2")
+    prof_f3 = resolve_voice_profile("F3")
+    assert prof_f2["pitch_shift"] < prof_f3["pitch_shift"]
+    assert prof_f2["timbre_tilt"] > prof_f3["timbre_tilt"]
+    assert prof_f3["pitch_range"] > prof_f2["pitch_range"]
+    assert prof_f3["speed"] > prof_f2["speed"]
     with pytest.raises(ValueError, match="not yet available"):
         _resolve_speaker(model, "M2")
 
