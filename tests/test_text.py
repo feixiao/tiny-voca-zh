@@ -87,6 +87,18 @@ def test_pinyin_split():
     assert fin == "ve"
     assert tone == 4
 
+    # zhi1 -> zh, ir, 1 (retroflex apical vowel)
+    init, fin, tone = split_pinyin("zhi1")
+    assert init == "zh" and fin == "ir" and tone == 1
+
+    # zi1 -> z, iz, 1 (dental apical vowel)
+    init, fin, tone = split_pinyin("zi1")
+    assert init == "z" and fin == "iz" and tone == 1
+
+    # er4 -> "", er, 4 (rhotic r-colored vowel)
+    init, fin, tone = split_pinyin("er4")
+    assert init == "" and fin == "er" and tone == 4
+
 
 def test_tone_sandhi():
     # 3-3 sandhi: 你好 (3, 3) -> (2, 3)
