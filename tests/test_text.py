@@ -139,6 +139,13 @@ def test_tone_sandhi():
     p_yitian = g2p("一天")
     assert p_yitian[0] == ("y", 4)
     assert p_yitian[1] == ("i", 4)
+    # 一条 -> yì tiáo (tone 4 before tone 2)
+    p_yitiao = g2p("一条")
+    assert p_yitiao[0] == ("y", 4) and p_yitiao[1] == ("i", 4)
+
+    # 一起 -> yì qǐ (tone 4 before tone 3)
+    p_yiqi = g2p("一起")
+    assert p_yiqi[0] == ("y", 4) and p_yiqi[1] == ("i", 4)
 
     # 不 sandhi
     # 不是 -> bú shì (tone 2 before tone 4)
