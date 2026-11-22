@@ -489,3 +489,41 @@ session = {{
     for m in result["messages"]:
         if "maxAmp" in m and m["maxAmp"] > 0:
             assert m["maxAmp"] <= 0.9901
+
+
+def test_onnx_dynamic_sequence_lengths_and_audio_conservation(tmp_path):
+    cfg = Config()
+    model = TinyVocaZh(cfg).eval()
+    onnx_path = tmp_path / "model_dynamic.onnx"
+    export(model, onnx_path)
+    session = ort.InferenceSession(str(onnx_path))
+
+    test_cases = [
+        ("F1", "好。"),
+        ("M1", "今天天气真好，我们去公园散步吧！"),
+        ("F2", "职场决策需要理智与远见，保持沉稳才能在竞争中领先。"),
+        ("F3", "阳光明媚，微风轻拂，一起来喝下午茶吧！"),
+    ]
+
+    for spk, text in test_cases:
+        p = phonemize(text)
+        tokens = np.array([p.ids], dtype=np.int64)
+        stress = np.array([p.stress], dtype=np.int64)
+        voice_idx = 1 if spk == "M1" else 0
+
+        audio, durations = session.run(None, {
+            "tokens": tokens,
+            "stress": stress,
+            "voice": np.array([voice_idx], dtype=np.int64),
+            "speed": np.array([1.0], dtype=np.float32),
+            "pitch_shift": np.array([0.0], dtype=np.float32),
+            "pitch_range": np.array([1.0], dtype=np.float32),
+        })
+
+        assert audio.ndim == 2 and audio.shape[0] == 1
+        assert durations.ndim == 2 and durations.shape[0] == 1
+        assert durations.shape[1] == tokens.shape[1]
+        assert np.isfinite(audio).all()
+        expected_samples = int(durations.sum()) * cfg.hop
+        assert audio.shape[1] == expected_samples, f"Sample length mismatch for {spk}: got {audio.shape[1]}, expected {expected_samples}"
+        assert np.abs(audio).max() > 0.01
