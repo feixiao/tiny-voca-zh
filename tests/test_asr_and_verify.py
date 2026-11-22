@@ -1085,3 +1085,32 @@ def test_asr_transcribe_preprocessing_and_backends():
     assert compute_cer("", "非空假设") == 1.0
     assert compute_cer("非空参考", "") == 1.0
     assert compute_cer("完全一致", "完全一致") == 0.0
+def test_cer_levenshtein_algebraic_properties_and_normalization():
+    from tiny_voca_zh.asr import compute_cer, normalize_for_cer
+
+    # 1. Exact zero error on semantic equivalents
+    assert compute_cer("2026年", "二零二六年") == 0.0
+    assert compute_cer("你好，世界！", "你好世界") == 0.0
+    assert compute_cer("TTS模型", "tts模型") == 0.0
+    assert compute_cer("歡迎光臨", "欢迎光临") == 0.0
+
+    # 2. Elementary edit operations
+    # Substitution
+    assert abs(compute_cer("你好", "你早") - 0.5) < 1e-6
+    # Deletion
+    assert abs(compute_cer("你好呀", "你好") - 1.0 / 3.0) < 1e-6
+    # Insertion
+    assert abs(compute_cer("你好", "你好呀") - 0.5) < 1e-6
+
+    # 3. Bloated hypothesis error exceeding 1.0
+    assert compute_cer("好", "真的很好啊") == 4.0
+
+    # 4. Levenshtein metric triangular inequality
+    d_ac = compute_cer("今天天气很好", "明天晴空万里")
+    d_ab = compute_cer("今天天气很好", "今天天气晴朗")
+    d_bc = compute_cer("今天天气晴朗", "明天晴空万里")
+    assert d_ac <= d_ab + d_bc + 1e-6
+
+    # 5. normalize_for_cer stripping behavior
+    assert normalize_for_cer("【重要通知】：100%完成！") == "重要通知百分之一百完成"
+    assert normalize_for_cer("   \t\n  ") == ""
