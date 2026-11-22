@@ -182,3 +182,18 @@ def test_corpus_generation_phoneme_coverage():
 
     for common_sym in ["b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "h", "j", "q", "x", "zh", "ch", "sh", "r", "z", "c", "s", "a", "o", "e", "i", "u", "v"]:
         assert common_sym in all_tokens, f"Expected {common_sym} in generated corpus tokens"
+
+def test_persona_sample_dialogue_phonemization():
+    from tiny_voca_zh.text import UNK
+    # Mature female / 御姐 (F2) representative sentence
+    p_f2 = phonemize("职场如战场，决策需要理智与远见。无论面对多大压力，保持沉稳才是取胜之道。")
+    assert UNK not in p_f2.tokens
+    assert p_f2.tokens[0] == BOS and p_f2.tokens[-1] == EOS
+    assert all(0 <= s <= 5 for s in p_f2.stress)
+
+    # Young girl / 少女 (F3) representative sentence
+    p_f3 = phonemize("今天天气真好呀，阳光明媚，微风轻拂，我们一起去公园散步吧！")
+    assert UNK not in p_f3.tokens
+    assert p_f3.tokens[0] == BOS and p_f3.tokens[-1] == EOS
+    assert 5 in p_f3.stress  # Particles like "呀" and "吧" must reduce to neutral tone (5)
+    assert all(0 <= s <= 5 for s in p_f3.stress)
