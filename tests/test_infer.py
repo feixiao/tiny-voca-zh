@@ -140,17 +140,25 @@ def test_speak_single_and_text():
     for v in ("F1", "M1", "F2", "F3"):
         stream_chunks = []
         stream_utts = []
+        chunks_no_peak = []
         for w_c, p_c, _ in speak_stream(model, "你好！今天天气真好。我们一起出发吧！", voice=v):
             stream_chunks.append(w_c)
             stream_utts.append(p_c)
             assert torch.isfinite(w_c).all()
         assert len(stream_utts) == 3
+        for w_raw, _, _ in speak_stream(model, "你好！今天天气真好。我们一起出发吧！", voice=v, peak=None):
+            chunks_no_peak.append(w_raw)
+            # Boundary transients at sentence transitions must be smooth (<= 0.10)
+            assert w_raw[:10].abs().max().item() <= 0.10
+            assert w_raw[-10:].abs().max().item() <= 0.10
         full_w, full_u = speak_text(model, "你好！今天天气真好。我们一起出发吧！", voice=v)
+        full_raw, _ = speak_text(model, "你好！今天天气真好。我们一起出发吧！", voice=v, peak=None)
         assert len(full_u) == 3
         cat_stream = torch.cat(stream_chunks, dim=-1)
+        cat_raw = torch.cat(chunks_no_peak, dim=-1)
         assert cat_stream.shape == full_w.shape
         assert torch.isfinite(cat_stream).all()
-
+        assert torch.equal(cat_raw, full_raw), f"Exact raw stream concatenation identity failed for {v}"
 def test_resolve_speaker_and_restrictions():
     cfg = Config()
     model = TinyVocaZh(cfg).eval()
