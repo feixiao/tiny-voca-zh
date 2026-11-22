@@ -1069,3 +1069,49 @@ def test_train_cli_main(tmp_path, monkeypatch):
     loaded_model = load_model(run_out / "checkpoint_000001.pt", device="cpu", check_frontend=False)
     wave_out, _, _ = speak(loaded_model, "训练产出物推理测试。", voice="F2")
     assert len(wave_out) > 0 and torch.isfinite(wave_out).all()
+
+
+def test_model_dsp_and_transformer_primitives():
+    from tiny_voca_zh.model import (
+        cepstrum_response, filtered, rotary_table, rotate, length_mask
+    )
+
+    # 1. cepstrum_response with all zeros produces flat unit gain 1.0 and zero phase
+    fft = 512
+    causal = torch.zeros(1, 10, 80)
+    resp = cepstrum_response(causal, None, fft)
+    assert resp.shape == (1, 10, fft // 2 + 1)
+    assert torch.is_complex(resp)
+    assert torch.allclose(resp.abs(), torch.ones_like(resp.abs()), atol=1e-5)
+    assert torch.allclose(resp.angle(), torch.zeros_like(resp.angle()), atol=1e-5)
+
+    # 2. cepstrum_response with anticausal liftering
+    anti = torch.zeros(1, 10, 40)
+    resp_anti = cepstrum_response(causal, anti, fft)
+    assert resp_anti.shape == (1, 10, fft // 2 + 1)
+    assert torch.is_complex(resp_anti)
+
+    # 3. filtered frame mismatch raises ValueError
+    hop = 128
+    window = torch.hann_window(fft)
+    source = torch.randn(1, 10 * hop)
+    bad_resp = torch.ones(1, 5, fft // 2 + 1, dtype=torch.cfloat)
+    with pytest.raises(ValueError, match="filter frames do not match the source"):
+        filtered(source, bad_resp, fft, hop, window)
+
+    # 4. RoPE rotate is an isometry (strictly preserves vector L2 norm)
+    width = 32
+    x = torch.randn(2, 8, width)
+    table = rotary_table(8, width, x.device)
+    rx = rotate(x, table)
+    norm_orig = torch.norm(x, dim=-1)
+    norm_rot = torch.norm(rx, dim=-1)
+    assert torch.allclose(norm_orig, norm_rot, atol=1e-5), "Rotary embedding must preserve L2 norm"
+
+    # 5. length_mask exact boolean mask construction
+    lengths = torch.tensor([3, 5, 2])
+    mask = length_mask(lengths, size=6)
+    assert mask.shape == (3, 6)
+    assert mask[0].tolist() == [True, True, True, False, False, False]
+    assert mask[1].tolist() == [True, True, True, True, True, False]
+    assert mask[2].tolist() == [True, True, False, False, False, False]
