@@ -825,3 +825,61 @@ def test_infer_limit_peak_and_speaker_resolution_fallbacks():
 
     with pytest.raises(ValueError, match="Unknown voice 'UNKNOWN_VOICE_TEST'"):
         resolve_voice_profile("UNKNOWN_VOICE_TEST")
+
+
+def test_speak_stream_mixed_unpronounceable_filtering_and_sentence_invariants():
+    import pytest
+    from tiny_voca_zh.infer import speak_stream, speak_text, sentences
+    from tiny_voca_zh.text import NothingToPronounce
+
+    cfg = Config(max_tokens=64)
+    model = TinyVocaZh(cfg).eval()
+
+    # 1. Mixed sentence stream: valid sentences interspersed with unpronounceable text
+    mixed_text = "第一句话。Привет。第二句话！   ***   第三句话？"
+    raw_sents = sentences(mixed_text)
+    assert len(raw_sents) == 4
+
+    # Verify across all 4 personas: F1, M1, F2 (御姐), F3 (少女)
+    for v in ("F1", "M1", "F2", "F3"):
+        chunks = list(speak_stream(model, mixed_text, voice=v, seed=42))
+        assert len(chunks) == 3, f"Expected 3 valid chunks for voice {v}, got {len(chunks)}"
+
+        for i, (wave, phonemes, details) in enumerate(chunks):
+            assert wave.ndim == 1 and wave.shape[0] > 0
+            assert torch.isfinite(wave).all()
+            assert wave.abs().max().item() <= 0.99001
+            assert "durations" in details
+            assert details["durations"].sum().item() * cfg.hop == len(wave)
+
+        # Exact seed determinism
+        chunks_repeat = list(speak_stream(model, mixed_text, voice=v, seed=42))
+        for (w1, _, _), (w2, _, _) in zip(chunks, chunks_repeat):
+            assert torch.equal(w1, w2), f"Seed determinism failed for voice {v}"
+
+        # Joined speak_text equivalence
+        joined_wave, utts = speak_text(model, mixed_text, voice=v, seed=42)
+        assert len(utts) == 3
+        cat_wave = torch.cat([w for w, _, _ in chunks], dim=-1)
+        assert torch.allclose(joined_wave, cat_wave, atol=1e-5)
+
+    # 2. Text containing only unsupported foreign/alphanumeric scripts that fail phonemization
+    foreign_only = "Привет。Здравствуйте。"
+    assert len(sentences(foreign_only)) == 2
+    with pytest.raises(NothingToPronounce, match="no pronounceable audio produced"):
+        list(speak_stream(model, foreign_only))
+    with pytest.raises(NothingToPronounce, match="no pronounceable audio produced"):
+        speak_text(model, foreign_only)
+
+    # 3. Text with whitespace and punctuation only
+    punct_only = "   ？？？ ！！！ ……   "
+    assert sentences(punct_only) == []
+    with pytest.raises(NothingToPronounce, match="no readable Chinese content"):
+        list(speak_stream(model, punct_only))
+    with pytest.raises(NothingToPronounce, match="no readable Chinese content"):
+        speak_text(model, punct_only)
+
+    # 4. Peak limiting in speak_stream
+    chunks_capped = list(speak_stream(model, mixed_text, voice="F3", peak=0.08))
+    for w, _, _ in chunks_capped:
+        assert w.abs().max().item() <= 0.08001
