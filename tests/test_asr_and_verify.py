@@ -229,3 +229,46 @@ def test_make_overfit_subset_multi_speaker(tmp_path):
     for r in res_rows:
         counts[r["speaker"]] = counts.get(r["speaker"], 0) + 1
     assert counts == {"F1": 2, "M1": 2, "F2": 2, "F3": 2}
+
+def test_split_dataset_multi_speaker(tmp_path):
+    import sys
+    from pathlib import Path
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from scripts.split_dataset import split_annotations
+    from tiny_voca_zh.annotate import base_text_id
+
+    input_file = tmp_path / "raw_annotations.jsonl"
+    rows = []
+    for s_idx in range(20):
+        for spk in ("F1", "M1", "F2", "F3"):
+            rows.append({
+                "id": f"zh_s{s_idx:03d}_{spk}",
+                "speaker": spk,
+                "text": f"这是第{s_idx}句话。",
+                "tokens": [1, 2, 3],
+            })
+    with input_file.open("w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+    out_dir = tmp_path / "splits"
+    split_annotations(input_file, out_dir, val_ratio=0.2, seed=42)
+
+    train_out = out_dir / "train.jsonl"
+    val_out = out_dir / "validation.jsonl"
+    assert train_out.exists() and val_out.exists()
+
+    train_rows = [json.loads(line) for line in train_out.read_text(encoding="utf-8").splitlines() if line.strip()]
+    val_rows = [json.loads(line) for line in val_out.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+    assert len(val_rows) == 16
+    assert len(train_rows) == 64
+
+    tr_base = {base_text_id(r["id"]) for r in train_rows}
+    val_base = {base_text_id(r["id"]) for r in val_rows}
+    assert len(tr_base.intersection(val_base)) == 0
+
+    assert {r["speaker"] for r in train_rows} == {"F1", "M1", "F2", "F3"}
+    assert {r["speaker"] for r in val_rows} == {"F1", "M1", "F2", "F3"}
