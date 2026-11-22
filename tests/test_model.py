@@ -61,6 +61,12 @@ def test_vocoder_synthesis():
     assert wave_gated.shape == (1, frames * cfg.hop)
     assert torch.isfinite(wave_gated).all()
 
+    # Test with timbre_tilt (both mature female boost and young girl brightness)
+    wave_tilt_pos = model.vocoder(hidden, f0, lengths, timbre_tilt=0.35)
+    assert torch.isfinite(wave_tilt_pos).all()
+    wave_tilt_neg = model.vocoder(hidden, f0, lengths, timbre_tilt=-0.52)
+    assert torch.isfinite(wave_tilt_neg).all()
+
 def test_model_synthesize():
     cfg = Config()
     model = TinyVocaZh(cfg).eval()
@@ -78,7 +84,11 @@ def test_model_synthesize():
     assert torch.isfinite(wave).all()
     assert "durations" in info
     assert "prosody" in info
+    assert "pitch" in info
 
+    wave_tilt, _, info_tilt = model.synthesize(tokens, stress, lengths, speakers, timbre_tilt=0.35)
+    assert torch.isfinite(wave_tilt).all()
+    assert "pitch" in info_tilt
 
 def test_phonetic_voicing_constraints():
     cfg = Config()
