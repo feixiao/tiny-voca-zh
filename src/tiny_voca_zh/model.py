@@ -207,12 +207,16 @@ class SourceFilter(nn.Module):
 
     @staticmethod
     def _take(values, index):
+        if values.shape[0] == 1:
+            return values[:, index[0]]
         return values.gather(1, index[..., None].expand(-1, -1, values.shape[-1]))
 
     def _subframes(self, frames, lengths, steps):
+        if len(lengths) == 1:
+            max_val = max(0, steps * int(lengths[0]) - 1)
+            return torch.arange(steps * frames + 3, device=lengths.device)[None].clamp_max(max_val)
         sub = torch.arange(steps * frames + 3, device=lengths.device)[None].expand(len(lengths), -1)
         return torch.minimum(sub, (steps * lengths - 1).clamp_min(0)[:, None])
-
     @staticmethod
     def _shape(source, response, fft, hop, window):
         return filtered(F.pad(source, (0, fft // 2)), response, fft, hop, window)[:, :source.shape[-1]]
