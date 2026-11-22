@@ -369,3 +369,57 @@ def test_build_text_zh_cli_main(tmp_path, monkeypatch):
         assert r["id"].startswith("zh_")
         assert r["character_count"] == len(r["text"])
         assert r["category"] == "conversational"
+
+
+def test_polyphone_disambiguation_and_phonological_contrasts():
+    # 1. Contextual polyphone (多音字) disambiguation
+    p_yh = phonemize("银行")
+    p_xz = phonemize("行走")
+    assert ("h", "ang") == (p_yh.tokens[3], p_yh.tokens[4])
+    assert ("x", "ing") == (p_xz.tokens[1], p_xz.tokens[2])
+
+    p_zy = phonemize("重要")
+    p_cx = phonemize("重新")
+    assert p_zy.tokens[1:3] == ("zh", "ong") and p_zy.stress[1] == 4
+    assert p_cx.tokens[1:3] == ("ch", "ong") and p_cx.stress[1] == 2
+
+    p_zd = phonemize("长大")
+    p_cj = phonemize("长江")
+    assert p_zd.tokens[1:3] == ("zh", "ang") and p_zd.stress[1] == 3
+    assert p_cj.tokens[1:3] == ("ch", "ang") and p_cj.stress[1] == 2
+
+    p_yy = phonemize("音乐")
+    p_kl = phonemize("快乐")
+    assert p_yy.tokens[3:5] == ("y", "ve") and p_yy.stress[3] == 4
+    assert p_kl.tokens[3:5] == ("l", "e") and p_kl.stress[3] == 4
+
+    # 2. Anterior vs Posterior Nasals (前鼻音 vs 后鼻音)
+    p_gan = phonemize("干")
+    p_gang = phonemize("刚")
+    assert p_gan.tokens == ("<bos>", "g", "an", "<eos>")
+    assert p_gang.tokens == ("<bos>", "g", "ang", "<eos>")
+
+    p_ben = phonemize("奔")
+    p_beng = phonemize("崩")
+    assert p_ben.tokens == ("<bos>", "b", "en", "<eos>")
+    assert p_beng.tokens == ("<bos>", "b", "eng", "<eos>")
+
+    # 3. Dental sibilants vs Retroflex (平舌音 vs 翘舌音)
+    p_zao = phonemize("早")
+    p_zhao = phonemize("找")
+    assert p_zao.tokens == ("<bos>", "z", "ao", "<eos>")
+    assert p_zhao.tokens == ("<bos>", "zh", "ao", "<eos>")
+
+    p_cao = phonemize("草")
+    p_chao = phonemize("吵")
+    assert p_cao.tokens == ("<bos>", "c", "ao", "<eos>")
+    assert p_chao.tokens == ("<bos>", "ch", "ao", "<eos>")
+
+    p_san = phonemize("三")
+    p_shan = phonemize("山")
+    assert p_san.tokens == ("<bos>", "s", "an", "<eos>")
+    assert p_shan.tokens == ("<bos>", "sh", "an", "<eos>")
+
+    # 4. Rhotic er-hua vowel (儿化音)
+    p_huaer = phonemize("花儿")
+    assert p_huaer.tokens == ("<bos>", "h", "ua", "er", "<eos>")
