@@ -92,6 +92,25 @@ def test_tone_sandhi():
     assert p_buhao[0] == ("b", 4)
     assert p_buhao[1] == ("u", 4)
 
+    # 词尾轻声词与助词
+    # 好的 -> hǎo de (tone 5 for 的)
+    p_haode = g2p("好的")
+    assert p_haode[2] == ("d", 5)
+    assert p_haode[3] == ("e", 5)
+
+    # 叠词轻声
+    # 看看 -> kàn kan (second 看 is tone 5)
+    p_kankan = g2p("看看")
+    assert p_kankan[0] == ("k", 4)
+    assert p_kankan[1] == ("an", 4)
+    assert p_kankan[2] == ("k", 5)
+    assert p_kankan[3] == ("an", 5)
+
+    # 序数中的“一”保持原调 tone 1
+    # 第一 -> dì yī
+    p_diyi = g2p("第一")
+    assert p_diyi[2] == ("y", 1)
+    assert p_diyi[3] == ("i", 1)
 
 def test_phonemize():
     p = phonemize("你好，中国！")
