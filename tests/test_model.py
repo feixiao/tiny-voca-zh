@@ -559,6 +559,11 @@ def test_spectral_loss_and_discriminators():
     fake_out = disc(wave_pred)
     assert len(real_out) == len(disc.networks)
     assert len(fake_out) == len(disc.networks)
+    assert len(disc.networks) == 8
+    periods = [net.period for net in disc.networks[:5]]
+    assert periods == [2, 3, 5, 7, 11]
+    scales = [(net.fft, net.hop) for net in disc.networks[5:]]
+    assert scales == [(512, 128), (1024, 256), (2048, 512)]
 
     d_loss = discriminator_loss(real_out, fake_out)
     adv_loss, fm_loss = generator_gan_loss(real_out, fake_out)
