@@ -136,3 +136,33 @@ def test_generate_audio_cli(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.argv", ["generate_audio.py", "--text", "生成御姐音频测试。", "--voice", "御姐音", "--output", str(out_wav)])
     gen_main()
     assert out_wav.exists() and out_wav.stat().st_size > 1000
+
+def test_evaluate_script_cli(tmp_path, monkeypatch):
+    import json
+    import sys
+    from pathlib import Path
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from scripts.evaluate import main as eval_main
+
+    test_jsonl = tmp_path / "test.jsonl"
+    test_jsonl.write_text(
+        json.dumps({"id": "test_f2", "speaker": "F2", "text": "御姐音评测。"}) + "\n" +
+        json.dumps({"id": "test_f3", "speaker": "F3", "text": "少女音评测。"}) + "\n",
+        encoding="utf-8"
+    )
+    out_dir = tmp_path / "eval_out"
+    monkeypatch.setattr("sys.argv", [
+        "evaluate.py",
+        "--test-set", str(test_jsonl),
+        "--output-dir", str(out_dir),
+        "--no-asr"
+    ])
+    eval_main()
+    report_file = out_dir / "report.json"
+    assert report_file.exists()
+    report = json.loads(report_file.read_text(encoding="utf-8"))
+    assert report["total_sentences"] == 2
+    speakers = [item["speaker"] for item in report["items"]]
+    assert "F2" in speakers and "F3" in speakers
