@@ -181,30 +181,24 @@ def test_extract_features_speaker_profiles():
     sr = cfg.sample_rate
     t = np.linspace(0, 0.5, int(sr * 0.5), endpoint=False, dtype=np.float32)
 
-    # 185 Hz sine wave extracted under F2 (御姐)
-    wave_f2 = 0.2 * np.sin(2 * np.pi * 185.0 * t)
-    feats_f2 = extract_features(wave_f2, cfg, speaker="F2")
-    assert feats_f2["frames"] > 0
-    assert torch.isfinite(feats_f2["prosody"]).all()
-    f0_f2 = cfg.pitch_reference_hz * np.exp(feats_f2["prosody"][:, 0].numpy())
-    voiced_f2 = feats_f2["prosody"][:, 1].numpy() > 0.5
-    assert voiced_f2.mean() > 0.6
-    median_f0_f2 = float(np.median(f0_f2[voiced_f2]))
-    semitone_diff_f2 = 12 * abs(np.log2(median_f0_f2 / 185.0))
-    assert semitone_diff_f2 < 1.0, f"Expected ~185 Hz for F2, got {median_f0_f2:.1f} Hz (diff {semitone_diff_f2:.2f} st)"
+    personas_test = [
+        ("F1", 245.0),
+        ("M1", 180.0),
+        ("F2", 185.0),
+        ("F3", 285.0),
+    ]
 
-    # 285 Hz sine wave extracted under F3 (少女)
-    wave_f3 = 0.2 * np.sin(2 * np.pi * 285.0 * t)
-    feats_f3 = extract_features(wave_f3, cfg, speaker="F3")
-    assert feats_f3["frames"] > 0
-    assert torch.isfinite(feats_f3["prosody"]).all()
-    f0_f3 = cfg.pitch_reference_hz * np.exp(feats_f3["prosody"][:, 0].numpy())
-    voiced_f3 = feats_f3["prosody"][:, 1].numpy() > 0.5
-    assert voiced_f3.mean() > 0.6
-    median_f0_f3 = float(np.median(f0_f3[voiced_f3]))
-    semitone_diff_f3 = 12 * abs(np.log2(median_f0_f3 / 285.0))
-    assert semitone_diff_f3 < 1.0, f"Expected ~285 Hz for F3, got {median_f0_f3:.1f} Hz (diff {semitone_diff_f3:.2f} st)"
-
+    for spk, target_hz in personas_test:
+        wave = 0.2 * np.sin(2 * np.pi * target_hz * t)
+        feats = extract_features(wave, cfg, speaker=spk)
+        assert feats["frames"] > 0
+        assert torch.isfinite(feats["prosody"]).all()
+        f0 = cfg.pitch_reference_hz * np.exp(feats["prosody"][:, 0].numpy())
+        voiced = feats["prosody"][:, 1].numpy() > 0.5
+        assert voiced.mean() > 0.6, f"Periodic wave at {target_hz}Hz must be voiced for {spk}"
+        median_f0 = float(np.median(f0[voiced]))
+        semitone_diff = 12 * abs(np.log2(median_f0 / target_hz))
+        assert semitone_diff < 1.0, f"Expected ~{target_hz} Hz for {spk}, got {median_f0:.1f} Hz (diff {semitone_diff:.2f} st)"
 def test_make_overfit_subset_multi_speaker(tmp_path):
     import argparse
     import sys
