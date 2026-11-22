@@ -4,6 +4,7 @@ import torch
 
 from tiny_voca_zh.align import (
     AlignmentSettings,
+    VOICED_PHONES,
     _align_chars_dp,
     _char_pinyin_base,
     _compute_frame_energy,
@@ -282,3 +283,16 @@ def test_align_audio_durations_all_personas():
         assert qc.passed, f"Quality probe failed for {spk}: {qc}"
         assert qc.eos_ratio < 0.25
         assert qc.total_frames == total_frames
+        # Verify Quality Probe against acoustic prosody features and voicing transitions
+        prosody = np.zeros((total_frames, 3), dtype=np.float32)
+        prosody[:, 0] = np.log(carrier_hz / cfg.pitch_reference_hz)
+        cur = durations[0]
+        for idx in range(1, len(tokens) - 1):
+            tok = tokens[idx]
+            dur = durations[idx]
+            if tok in VOICED_PHONES:
+                prosody[cur : cur + dur, 1] = 1.0
+            cur += dur
+        qc_prosody = quality_probe(durations, tokens, prosody=prosody)
+        assert qc_prosody.passed, f"Prosody QC probe failed for {spk}: {qc_prosody.reason}"
+        assert qc_prosody.voicing_flip_accuracy >= 0.80, f"Expected high voicing flip accuracy for {spk}"
