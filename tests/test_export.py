@@ -79,3 +79,15 @@ def test_onnx_export_and_runtime(tmp_path):
     })
     audio_f3, durations_f3 = outputs_f3
     assert audio_f3.shape[0] == 1 and np.isfinite(audio_f3).all()
+
+def test_export_cli_main(tmp_path, monkeypatch):
+    from tiny_voca_zh.export import main
+    out_onnx = tmp_path / "cli_model.onnx"
+    monkeypatch.setattr("sys.argv", ["tiny-voca-zh-export", "--output", str(out_onnx)])
+    main()
+    assert out_onnx.exists() and out_onnx.stat().st_size > 1_000_000
+    meta_json = out_onnx.with_suffix(".json")
+    assert meta_json.exists()
+    meta_data = json.loads(meta_json.read_text(encoding="utf-8"))
+    assert "F2" in meta_data["available_voices"]
+    assert "F3" in meta_data["available_voices"]
