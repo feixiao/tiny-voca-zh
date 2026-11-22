@@ -510,6 +510,28 @@ def test_predict_durations_clamps_punctuation():
     assert durs_clamped[0, comma_idx] == 15
     assert durs_slow[0, comma_idx] > 15
 
+    # Batched inputs with variable lengths and padding masks
+    toks_b = torch.tensor([
+        [SYMBOL_TO_ID["<bos>"], SYMBOL_TO_ID["a"], SYMBOL_TO_ID[","], SYMBOL_TO_ID["b"], SYMBOL_TO_ID["<eos>"]],
+        [SYMBOL_TO_ID["<bos>"], SYMBOL_TO_ID["c"], SYMBOL_TO_ID["<eos>"], 0, 0],
+    ])
+    mask_b = torch.tensor([
+        [True, True, True, True, True],
+        [True, True, True, False, False],
+    ])
+    hidden_b = torch.randn(2, 5, model.config.channels)
+    durs_b = model.predict_durations(hidden_b, mask_b, toks_b, speed=1.0, max_punct_frames=20)
+    assert durs_b.shape == (2, 5)
+    assert (durs_b[1, ~mask_b[1]] == 0).all(), "Padded positions must have strictly zero duration"
+    # Phoneme tokens within mask must always have at least 1 frame
+    phone_mask_0 = model.phone_tokens[toks_b[0]] & mask_b[0]
+    phone_mask_1 = model.phone_tokens[toks_b[1]] & mask_b[1]
+    assert (durs_b[0][phone_mask_0] >= 1).all()
+    assert (durs_b[1][phone_mask_1] >= 1).all()
+    # Punctuation within mask must obey max_punct_frames clamping
+    punct_mask_0 = model.punct_tokens[toks_b[0]] & mask_b[0]
+    assert (durs_b[0][punct_mask_0] <= 20).all()
+
 def test_quick_train_demo_cli(tmp_path, monkeypatch):
     import sys
     from pathlib import Path
