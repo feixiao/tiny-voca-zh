@@ -166,6 +166,10 @@ def test_generate_audio_cli(tmp_path, monkeypatch):
     gen_main()
     assert out_wav_f3.exists() and out_wav_f3.stat().st_size > 1000
 
+    out_wav_tilt = tmp_path / "gen_tilt.wav"
+    monkeypatch.setattr("sys.argv", ["generate_audio.py", "--text", "生成倾斜微调音频测试。", "--voice", "F2", "--timbre-tilt", "0.4", "--output", str(out_wav_tilt)])
+    gen_main()
+    assert out_wav_tilt.exists() and out_wav_tilt.stat().st_size > 1000
 def test_evaluate_script_cli(tmp_path, monkeypatch):
     import json
     import sys
