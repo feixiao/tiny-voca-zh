@@ -119,3 +119,24 @@ def test_nothing_to_pronounce():
 
     with pytest.raises(NothingToPronounce):
         phonemize("??? !!! ...")
+
+def test_corpus_generation_phoneme_coverage():
+    import sys
+    from pathlib import Path
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from scripts.build_text_zh import generate_chinese_sentences
+
+    sentences = generate_chinese_sentences(count=50, seed=20261122)
+    assert len(sentences) == 50
+    assert len({s["text"] for s in sentences}) == 50
+
+    all_tokens = set()
+    for s in sentences:
+        p = phonemize(s["text"])
+        assert len(p.ids) > 0
+        all_tokens.update(p.tokens)
+
+    for common_sym in ["b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "h", "j", "q", "x", "zh", "ch", "sh", "r", "z", "c", "s", "a", "o", "e", "i", "u", "v"]:
+        assert common_sym in all_tokens, f"Expected {common_sym} in generated corpus tokens"
