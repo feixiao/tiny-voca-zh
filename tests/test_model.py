@@ -1,5 +1,6 @@
 import pytest
 import torch
+import torch.nn.functional as F
 from tiny_voca_zh.config import Config
 from tiny_voca_zh.model import TinyVocaZh, pulse_train, filtered, cepstrum_response, smooth_voiced_gate
 from tiny_voca_zh.text import SYMBOL_TO_ID, phonemize
@@ -147,11 +148,24 @@ def test_vocoder_synthesis():
     wave_unvoiced = model.vocoder(hidden, f0, lengths, voiced=torch.zeros(1, frames))
     assert wave_unvoiced.shape == (1, frames * cfg.hop) and torch.isfinite(wave_unvoiced).all()
 
-    # Persona combination synthesis: F2 (185 Hz, tilt=+0.35) and F3 (285 Hz, tilt=-0.52) with active voicing
-    wave_combo_f2 = model.vocoder(hidden, torch.full((1, frames), 185.0), lengths, voiced=torch.ones(1, frames), timbre_tilt=0.35)
-    wave_combo_f3 = model.vocoder(hidden, torch.full((1, frames), 285.0), lengths, voiced=torch.ones(1, frames), timbre_tilt=-0.52)
-    assert wave_combo_f2.shape == (1, frames * cfg.hop) and torch.isfinite(wave_combo_f2).all()
-    assert wave_combo_f3.shape == (1, frames * cfg.hop) and torch.isfinite(wave_combo_f3).all()
+    # All 4 personas vocoder synthesis and waveform separation
+    from tiny_voca_zh.infer import VOICE_PROFILES
+    persona_waves = {}
+    for spk, target_hz in [("F1", 245.0), ("M1", 180.0), ("F2", 185.0), ("F3", 285.0)]:
+        prof = VOICE_PROFILES[spk]
+        w_spk = model.vocoder(
+            hidden,
+            torch.full((1, frames), target_hz),
+            lengths,
+            voiced=torch.ones(1, frames),
+            timbre_tilt=prof.get("timbre_tilt", 0.0)
+        )
+        assert w_spk.shape == (1, frames * cfg.hop) and torch.isfinite(w_spk).all()
+        persona_waves[spk] = w_spk
+
+    # Cosine similarity between F2 (mature) and F3 (young girl) vocoder waveforms
+    cos_sim = F.cosine_similarity(persona_waves["F2"], persona_waves["F3"], dim=-1).item()
+    assert cos_sim < 0.80, f"Expected distinct waveforms between F2 and F3, got cosine similarity {cos_sim:.4f}"
 
 def test_model_synthesize():
     cfg = Config()
