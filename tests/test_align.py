@@ -407,3 +407,40 @@ def test_align_audio_durations_with_asr_backend_across_personas():
         assert all(d >= 1 for d in durations), f"Duration floor violated for {spk}"
         qc = quality_probe(durations, tokens)
         assert qc.passed, f"QC failed for {spk}: {qc.reason}"
+
+
+def test_quality_probe_rejection_criteria_and_alignment_conservation():
+    tokens = ["<bos>", "b", "a", "p", "o", "m", "i", "<eos>"]
+
+    # 1. Non-positive duration
+    qc_non_pos = quality_probe([2, 2, 0, 2, 2, 2, 2, 2], tokens)
+    assert not qc_non_pos.passed and "non_positive_duration" in qc_non_pos.reason
+
+    # 2. Too many 1-frame durations
+    qc_one_frame = quality_probe([2, 1, 1, 1, 1, 1, 1, 2], tokens, max_one_frame_ratio=0.1)
+    assert not qc_one_frame.passed and "one_frame_fraction" in qc_one_frame.reason
+
+    # 3. Excessive eos frames
+    qc_eos_frames = quality_probe([2, 4, 4, 4, 4, 4, 4, 60], tokens, max_eos_frames=50)
+    assert not qc_eos_frames.passed and "eos_frames" in qc_eos_frames.reason
+
+    # 4. Excessive eos ratio
+    qc_eos_ratio = quality_probe([2, 2, 2, 2, 2, 2, 2, 10], tokens, max_eos_ratio=0.20)
+    assert not qc_eos_ratio.passed and "eos_ratio" in qc_eos_ratio.reason
+
+    # 5. Voicing transition accuracy rejection when tot_trans >= 10
+    voiced_tokens = ["<bos>", "b", "a", "p", "a", "d", "a", "t", "a", "g", "a", "k", "a", "<eos>"]
+    durs_voiced = [2] * len(voiced_tokens)
+    total_f = sum(durs_voiced)
+    prosody_flat = np.ones((total_f, 3), dtype=np.float32)
+    qc_voicing = quality_probe(durs_voiced, voiced_tokens, prosody=prosody_flat, min_voicing_flip_accuracy=0.5)
+    assert not qc_voicing.passed and "voicing_flip_accuracy" in qc_voicing.reason
+
+    # 6. Alignment token mismatch fast fallback conservation
+    cfg = Config()
+    mismatched_tokens = ["<bos>", "n", "i", "<eos>"]
+    audio = np.zeros(40 * cfg.hop, dtype=np.float32)
+    durs_fallback = align_audio_durations(audio, cfg.sample_rate, cfg.hop, mismatched_tokens, "你好，世界。")
+    assert len(durs_fallback) == len(mismatched_tokens)
+    assert sum(durs_fallback) == 40
+    assert all(d >= 1 for d in durs_fallback)
