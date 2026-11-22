@@ -263,6 +263,11 @@ $PYTHON -m tiny_voca_zh.infer \
     --output "$WORKSPACE_ROOT/output_mac_studio.wav"
 $PYTHON -m tiny_voca_zh.infer \
     --checkpoint "$PT_EXPORT" \
+    --voice "M1" \
+    --text "稳健前行，不负韶华，标准男声测试完毕。" \
+    --output "$WORKSPACE_ROOT/output_m1.wav"
+$PYTHON -m tiny_voca_zh.infer \
+    --checkpoint "$PT_EXPORT" \
     --voice "F2" \
     --text "职场决策需要沉着冷静，御姐音合成测试完毕。" \
     --output "$WORKSPACE_ROOT/output_f2.wav"
