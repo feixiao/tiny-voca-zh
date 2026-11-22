@@ -444,3 +444,34 @@ def test_quick_train_demo_cli(tmp_path, monkeypatch):
     assert tuple(ckpt["config"]["speakers"]) == ("F1", "M1", "F2", "F3")
     assert ckpt["model"]["voices.weight"].shape == (4, 192)
     assert ckpt["model"]["frame_voices.weight"].shape == (4, 192)
+def test_spectral_loss_and_discriminators():
+    from tiny_voca_zh.losses import (
+        SpectralLoss, Discriminators, discriminator_loss, generator_gan_loss
+    )
+
+    wave_tgt = torch.randn(2, 24000)
+    wave_pred = wave_tgt + 0.1 * torch.randn(2, 24000)
+    lengths = torch.tensor([24000, 24000])
+
+    spec_loss = SpectralLoss(sample_rate=24000)
+    total_stft, mel_l1 = spec_loss(wave_pred, wave_tgt, lengths)
+    assert torch.isfinite(total_stft) and total_stft.item() > 0.0
+    assert torch.isfinite(mel_l1) and mel_l1.item() > 0.0
+
+    # Self-reconstruction loss should be zero
+    total_zero, mel_zero = spec_loss(wave_tgt, wave_tgt, lengths)
+    assert total_zero.item() < 1e-6
+    assert mel_zero.item() < 1e-6
+
+    # Waveform discriminators
+    disc = Discriminators()
+    real_out = disc(wave_tgt)
+    fake_out = disc(wave_pred)
+    assert len(real_out) == len(disc.networks)
+    assert len(fake_out) == len(disc.networks)
+
+    d_loss = discriminator_loss(real_out, fake_out)
+    adv_loss, fm_loss = generator_gan_loss(real_out, fake_out)
+    assert torch.isfinite(d_loss) and d_loss.item() > 0.0
+    assert torch.isfinite(adv_loss) and adv_loss.item() > 0.0
+    assert torch.isfinite(fm_loss) and fm_loss.item() > 0.0
