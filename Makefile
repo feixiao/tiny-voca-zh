@@ -99,6 +99,15 @@ speak-f2: ## 试听成熟御姐音 (F2 Vivian)
 
 speak-f3: ## 试听清脆少女音 (F3 Mia)
 	@$(MAKE) speak VOICE=F3 TEXT="$(TEXT)" OUTPUT="$(OUTPUT)"
+
+design-voices: ## 生成御姐音(F2)与少女音(F3)多参数盲听候选音频并冻结基准干声
+	@echo -e "$(CYAN)[DESIGN] 正在批量生成御姐音与少女音声学校验候选样本...$(RESET)"
+	@$(PYTHON) scripts/design_voice_candidates.py \
+		--checkpoint "$(CHECKPOINT)" \
+		--output-dir "data/references/candidates" \
+		--voices "F2,F3" \
+		--freeze-references "data/references"
+	@echo -e "$(GREEN)[SUCCESS] 候选样本生成完毕 -> data/references/candidates/$(RESET)"
 eval-golden: ## 运行标准金标测试集评估 (FunASR Paraformer-zh CER 识别率 / RTF 实时率)
 	@echo -e "$(CYAN)[EVAL] 正在运行统一中文 ASR (Paraformer-zh) 盲测评估...$(RESET)"
 	@$(PYTHON) scripts/evaluate.py \
