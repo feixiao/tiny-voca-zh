@@ -245,7 +245,10 @@ class SourceFilter(nn.Module):
             shape = torch.cat((shape[..., :1] + n[..., c.noise_cep:].flatten(1).gather(1, sub)[..., None], shape[..., 1:]), dim=-1)
             noise_response = cepstrum_response(shape, None, c.noise_fft)
 
-            f0 = f0.float().gather(1, torch.minimum(torch.arange(frames, device=f0.device)[None], last))
+            if len(lengths) == 1 and f0.shape[1] == frames:
+                f0 = f0.float()
+            else:
+                f0 = f0.float().gather(1, torch.minimum(torch.arange(frames, device=f0.device)[None], last))
             pulses = pulse_train(
                 f0,
                 c.sample_rate,
@@ -256,7 +259,10 @@ class SourceFilter(nn.Module):
                 schroeder=getattr(c, "schroeder_phase", True),
             ) * audible
             if voiced is not None:
-                voiced_aligned = voiced.float().gather(1, torch.minimum(torch.arange(frames, device=voiced.device)[None], last))
+                if len(lengths) == 1 and voiced.shape[1] == frames:
+                    voiced_aligned = voiced.float()
+                else:
+                    voiced_aligned = voiced.float().gather(1, torch.minimum(torch.arange(frames, device=voiced.device)[None], last))
                 pulses = pulses * smooth_voiced_gate(voiced_aligned, c.hop)
             if noise is None:
                 noise = torch.randn(hidden.shape[0], samples, device=hidden.device)
