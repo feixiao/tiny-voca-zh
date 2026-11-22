@@ -258,29 +258,23 @@ def test_compute_frame_energy_and_valley():
     assert v_start >= 18 and v_end <= 37
     assert v_end - v_start >= 10
 
-def test_align_audio_durations_female_personas():
+def test_align_audio_durations_all_personas():
     cfg = Config()
 
-    # 1. Mature female / 御姐 (F2) representative sentence with 185 Hz synthetic carrier
-    text_f2 = "职场如战场，决策需要理智与远见。"
-    p_f2 = phonemize(text_f2)
-    tokens_f2 = list(p_f2.tokens)
-    samples_f2 = cfg.sample_rate * 3
-    audio_f2 = (0.5 * np.sin(2 * np.pi * 185.0 * np.arange(samples_f2) / cfg.sample_rate)).astype(np.float32)
-    total_frames_f2 = int(np.ceil(len(audio_f2) / cfg.hop))
-    durations_f2 = align_audio_durations(audio_f2, cfg.sample_rate, cfg.hop, tokens_f2, text_f2, asr_model=None)
-    assert len(durations_f2) == len(tokens_f2)
-    assert sum(durations_f2) == total_frames_f2
-    assert all(d >= 1 for d in durations_f2)
+    persona_cases = [
+        ("F1", 245.0, "你好，欢迎使用汉语超轻量级语音合成系统。"),
+        ("M1", 180.0, "早上好，今天的跨国视频会议准备得怎么样了？"),
+        ("F2", 185.0, "职场如战场，决策需要理智与远见。"),
+        ("F3", 285.0, "今天天气真好呀，我们一起去公园散步吧！"),
+    ]
 
-    # 2. Young girl / 少女 (F3) representative sentence with 285 Hz synthetic carrier
-    text_f3 = "今天天气真好呀，我们一起去公园散步吧！"
-    p_f3 = phonemize(text_f3)
-    tokens_f3 = list(p_f3.tokens)
-    samples_f3 = cfg.sample_rate * 3
-    audio_f3 = (0.5 * np.sin(2 * np.pi * 285.0 * np.arange(samples_f3) / cfg.sample_rate)).astype(np.float32)
-    total_frames_f3 = int(np.ceil(len(audio_f3) / cfg.hop))
-    durations_f3 = align_audio_durations(audio_f3, cfg.sample_rate, cfg.hop, tokens_f3, text_f3, asr_model=None)
-    assert len(durations_f3) == len(tokens_f3)
-    assert sum(durations_f3) == total_frames_f3
-    assert all(d >= 1 for d in durations_f3)
+    for spk, carrier_hz, text in persona_cases:
+        p = phonemize(text)
+        tokens = list(p.tokens)
+        samples = cfg.sample_rate * 3
+        audio = (0.5 * np.sin(2 * np.pi * carrier_hz * np.arange(samples) / cfg.sample_rate)).astype(np.float32)
+        total_frames = int(np.ceil(len(audio) / cfg.hop))
+        durations = align_audio_durations(audio, cfg.sample_rate, cfg.hop, tokens, text, asr_model=None)
+        assert len(durations) == len(tokens), f"Token count mismatch for {spk}"
+        assert sum(durations) == total_frames, f"Frame conservation failure for {spk}"
+        assert all(d >= 1 for d in durations), f"Duration floor violation for {spk}"
