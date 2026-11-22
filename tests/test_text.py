@@ -441,3 +441,37 @@ def test_polyphone_disambiguation_and_phonological_contrasts():
     # 4. Rhotic er-hua vowel (儿化音)
     p_huaer = phonemize("花儿")
     assert p_huaer.tokens == ("<bos>", "h", "ua", "er", "<eos>")
+def test_traditional_chinese_conversion_and_extended_normalization():
+    # 1. Traditional Chinese to Simplified Chinese conversion in phonemize
+    t_trad = "歡迎使用漢語超輕量級語音合成系統。"
+    t_simp = "欢迎使用汉语超轻量级语音合成系统。"
+    p_trad = phonemize(t_trad)
+    p_simp = phonemize(t_simp)
+    assert p_trad.tokens == p_simp.tokens
+    assert p_trad.stress == p_simp.stress
+    assert p_trad.ids == p_simp.ids
+
+    # 2. Traditional text characters across vocabulary
+    t_conv1 = phonemize("發財")
+    t_conv2 = phonemize("发财")
+    assert t_conv1.tokens == t_conv2.tokens
+
+    t_taiwan1 = phonemize("臺灣")
+    t_taiwan2 = phonemize("台湾")
+    assert t_taiwan1.tokens == t_taiwan2.tokens
+
+    # 3. Multiple punctuation collapsing and special symbol filtering
+    assert normalize_punctuation("你好！！！世界？？？真好。。。") == "你好!世界?真好."
+    assert normalize_text("你好，，，世界！！！") == "你好,世界!"
+    assert normalize_text("语音测试 § © ¢ 完毕！") == "语音测试    完毕!"
+    # Downstream phonemize strips whitespace and handles equivalent content
+    assert phonemize("语音测试 § © ¢ 完毕！").tokens == phonemize("语音测试完毕！").tokens
+
+    # 4. Large number section representation
+    assert num_to_chinese_int(0) == "零"
+    assert num_to_chinese_int(10) == "十"
+    assert num_to_chinese_int(105) == "一百零五"
+    assert num_to_chinese_int(1005) == "一千零五"
+    assert num_to_chinese_int(100000000) == "一亿"
+    assert normalize_numbers("￥50") == "五十元"
+    assert normalize_numbers("120.50元") == "一百二十点五零元"
