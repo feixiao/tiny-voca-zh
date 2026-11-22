@@ -22,7 +22,12 @@ def test_onnx_export_and_runtime(tmp_path):
     assert meta["sample_rate"] == 24000
     assert len(meta["symbols"]) == 80
     assert "F2" in meta["voices"]
-    assert meta["available_voices"] == ["F1", "M1"]
+    assert "F1" in meta["available_voices"]
+    assert "M1" in meta["available_voices"]
+    assert "F2" in meta["available_voices"]
+    assert "F3" in meta["available_voices"]
+    assert "F2" in meta["voice_profiles"]
+    assert "F3" in meta["voice_profiles"]
     assert meta["voice_samples"]["F1"] > 0
 
     # Verify with onnxruntime

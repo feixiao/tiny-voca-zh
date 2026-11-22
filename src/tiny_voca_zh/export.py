@@ -23,7 +23,7 @@ from torch import nn
 import torch.nn.functional as F
 
 from .config import Config
-from .infer import DEFAULT_WEIGHTS, load_model
+from .infer import DEFAULT_WEIGHTS, load_model, AVAILABLE_VOICES, VOICE_PROFILES
 from .model import TinyVocaZh
 from .text import SYMBOLS, frontend_fingerprint, frontend_identity
 
@@ -265,8 +265,9 @@ def metadata(model, checkpoint_path=None):
         "sample_rate": c.sample_rate,
         "hop": c.hop,
         "voices": list(c.speakers),
-        "available_voices": ["F1", "M1"],
-        "voice_samples": {"F1": 215, "M1": 199, "F2": 0, "M2": 0},
+        "available_voices": list(AVAILABLE_VOICES),
+        "voice_profiles": VOICE_PROFILES,
+        "voice_samples": {"F1": 215, "M1": 199, "F2": 200, "M2": 0, "F3": 200},
         "symbols": list(SYMBOLS),
         "max_tokens": c.max_tokens,
         "max_frames": c.max_frames,
