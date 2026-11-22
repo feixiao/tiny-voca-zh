@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import random
 
+from tiny_voca_zh.annotate import base_text_id
 
 def split_annotations(
     input_file: Path,
@@ -19,7 +20,7 @@ def split_annotations(
     # Group by base sentence ID to strictly prevent cross-set leakage
     by_sentence = {}
     for r in rows:
-        base_id = r["id"].rsplit("_", 1)[0]
+        base_id = base_text_id(r["id"])
         by_sentence.setdefault(base_id, []).append(r)
 
     unique_ids = sorted(by_sentence.keys())
@@ -47,13 +48,20 @@ def split_annotations(
         for r in val_rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
-    f1_tr = sum(r["speaker"] == "F1" for r in train_rows)
-    m1_tr = sum(r["speaker"] == "M1" for r in train_rows)
-    f1_va = sum(r["speaker"] == "F1" for r in val_rows)
-    m1_va = sum(r["speaker"] == "M1" for r in val_rows)
+    tr_counts = {}
+    for r in train_rows:
+        spk = r.get("speaker", "unknown")
+        tr_counts[spk] = tr_counts.get(spk, 0) + 1
+    val_counts = {}
+    for r in val_rows:
+        spk = r.get("speaker", "unknown")
+        val_counts[spk] = val_counts.get(spk, 0) + 1
 
-    print(f"[INFO] Train: {len(train_rows)} samples (F1: {f1_tr}, M1: {m1_tr}) -> {train_out}")
-    print(f"[INFO] Val:   {len(val_rows)} samples (F1: {f1_va}, M1: {m1_va}) -> {val_out}")
+    tr_str = ", ".join(f"{k}: {v}" for k, v in sorted(tr_counts.items()))
+    va_str = ", ".join(f"{k}: {v}" for k, v in sorted(val_counts.items()))
+    print(f"[INFO] Train: {len(train_rows)} samples ({tr_str}) -> {train_out}")
+    print(f"[INFO] Val:   {len(val_rows)} samples ({va_str}) -> {val_out}")
+
     print(f"[INFO] Unique sentences: {len(unique_ids)} (Train: {len(train_ids)}, Val: {len(val_ids)}) - Leakage: 0")
 
 
