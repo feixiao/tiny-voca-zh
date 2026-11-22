@@ -227,6 +227,20 @@ def test_model_speed_and_pitch():
     wave_low, _, _ = model.synthesize(tokens, stress, lengths, speakers, pitch_shift=-0.3036)
     assert torch.isfinite(wave_high).all()
     assert torch.isfinite(wave_low).all()
+
+    # Test timbre_tilt: mature female (御姐音, +0.35) and young girl (少女音, -0.52)
+    wave_yujie, _, _ = model.synthesize(tokens, stress, lengths, speakers, pitch_shift=-0.3036, timbre_tilt=0.35)
+    wave_shaonv, _, _ = model.synthesize(tokens, stress, lengths, speakers, pitch_shift=0.1165, timbre_tilt=-0.52)
+    assert torch.isfinite(wave_yujie).all()
+    assert torch.isfinite(wave_shaonv).all()
+
+    # Frequency energy verification: 御姐音 has higher low-frequency energy ratio than 少女音
+    fft_y = torch.fft.rfft(wave_yujie)
+    fft_s = torch.fft.rfft(wave_shaonv)
+    mid = min(fft_y.shape[-1], fft_s.shape[-1]) // 4
+    low_ratio_y = (fft_y[0, :mid].abs().sum() / fft_y[0].abs().sum().clamp_min(1e-6)).item()
+    low_ratio_s = (fft_s[0, :mid].abs().sum() / fft_s[0].abs().sum().clamp_min(1e-6)).item()
+    assert low_ratio_y > low_ratio_s
 def test_legacy_warm_start_seeds_changed_embeddings_and_vocoder():
     symbols = ["<pad>", "<bos>", "<eos>", "<sp>", "<unk>", ",", ".", "?", "!", ";", ":", '"', "'", "(", ")", "—", "…"]
     symbols.extend(sorted({ipa for source in LEGACY_IPA_SOURCES.values() for ipa in source}))
