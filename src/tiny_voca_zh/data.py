@@ -8,12 +8,7 @@ from torch.nn.utils.rnn import pad_sequence
 
 from .config import Config
 from .text import FINAL_IDS, PHONE_IDS, frontend_fingerprint
-from .infer import VOICE_ALIASES
-
-
-def _canonical_speaker(speaker: str) -> str:
-    raw = str(speaker).strip().upper()
-    return VOICE_ALIASES.get(raw, raw) if raw else "F1"
+from .infer import canonical_speaker
 
 
 def continuous_pitch(pitch, voiced, default=0.0, window=5, tolerance=0.45):
@@ -58,7 +53,7 @@ class AnnotatedDataset:
             raise ValueError("empty dataset manifest")
 
         self.lengths = [r["frames"] for r in self.rows]
-        self.speakers = [_canonical_speaker(r.get("speaker", "F1")) for r in self.rows]
+        self.speakers = [canonical_speaker(r.get("speaker", "F1")) for r in self.rows]
         self._cache = {} if cache else None
         self.voiced_vowels = voiced_vowels
 

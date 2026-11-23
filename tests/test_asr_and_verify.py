@@ -55,6 +55,15 @@ def test_resolve_manifest_items(tmp_path):
     assert items[0][1] == "zh_a_F1"
     assert items[0][2] == "F1"
 
+    manifest_alias = tmp_path / "manifest_alias.jsonl"
+    manifest_alias.write_text(
+        json.dumps({"id": "zh_a_F1", "speaker": "御姐", "audio": "audio/zh_a_F1.wav"}) + "\n"
+        + json.dumps({"id": "zh_b_M1", "speaker": "少女", "audio": "audio/zh_b_M1.wav"}) + "\n",
+        encoding="utf-8",
+    )
+    alias_items = _resolve_manifest_items(manifest_alias, [audio_dir])
+    assert [it[2] for it in alias_items] == ["F2", "F3"]
+
 
 def test_provenance_and_alignment_cli_on_synthetic_snapshot(tmp_path):
     import subprocess

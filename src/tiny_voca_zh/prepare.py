@@ -14,9 +14,8 @@ import soundfile as sf
 import torch
 
 from .config import Config
-from .infer import VOICE_ALIASES
+from .infer import canonical_speaker
 from .journal import append, atomic_json, file_hash, json_safe
-
 
 def extract_features(wave: np.ndarray, config: Config, speaker: str = "F1"):
     """Extract acoustic features from mono float32 waveform with speaker-aware pitch tracking."""
@@ -50,8 +49,7 @@ def extract_features(wave: np.ndarray, config: Config, speaker: str = "F1"):
     energy = torch.log(rms.clamp_min(1e-5))
 
     # Speaker-aware F0 tracking limits with customized window length and octave rescue
-    spk_raw = speaker.strip().upper()
-    spk_canonical = VOICE_ALIASES.get(spk_raw, spk_raw)
+    spk_canonical = canonical_speaker(speaker)
     if spk_canonical.startswith("M"):
         f0_min, f0_max, ref_hz, pyin_frame_length = 55.0, 320.0, 160.0, 2048
     elif spk_canonical in ("F2", "YUJIE", "VIVIAN", "ELENA"):
@@ -163,7 +161,7 @@ def _resolve_manifest_items(manifest_path: Path, inputs: list[Path]) -> list[tup
                 continue
             row = json.loads(line)
             clip_id = row["id"]
-            spk = row.get("speaker", "F1")
+            spk = canonical_speaker(row.get("speaker", "F1"))
             rel_audio = row.get("audio")
             audio_path = None
             if rel_audio:
@@ -247,7 +245,7 @@ def main():
                 audio_files.append(inp)
         work_items = []
         for af in audio_files:
-            spk = args.speaker
+            spk = canonical_speaker(args.speaker)
             for v in ("F1", "M1", "F2", "F3", "M2"):
                 if af.stem.endswith(f"_{v}"):
                     spk = v

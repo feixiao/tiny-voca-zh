@@ -8,6 +8,7 @@ import torch
 from .align import align_audio_durations, quality_probe
 from .config import Config
 from .data import append, atomic_json
+from .infer import canonical_speaker
 from .text import frontend_fingerprint, phonemize
 
 
@@ -153,7 +154,7 @@ def main():
                     "text": text,
                     "path": row["path"],
                     "frames": row["frames"],
-                    "speaker": row["speaker"],
+                    "speaker": canonical_speaker(row.get("speaker", "F1")),
                     "tokens": list(p.ids),
                     "tokens_text": list(p.tokens),
                     "stress": list(p.stress),

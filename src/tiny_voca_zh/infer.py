@@ -156,6 +156,13 @@ def limit_peak(wave: torch.Tensor, peak: float = PEAK) -> torch.Tensor:
     return wave
 
 
+def canonical_speaker(speaker: str, default: str = "F1") -> str:
+    """Normalize a voice name or alias into its canonical speaker ID."""
+    raw = str(speaker).strip().upper()
+    if not raw:
+        return default
+    return VOICE_ALIASES.get(raw, raw)
+
 def resolve_voice_profile(voice: str) -> dict:
     v = voice.strip().upper()
     if v in RESERVED_VOICES:
