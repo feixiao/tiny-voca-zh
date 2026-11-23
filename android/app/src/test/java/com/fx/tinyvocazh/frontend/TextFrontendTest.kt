@@ -194,6 +194,14 @@ class TextFrontendTest {
         // 4. "看看" (AA reduplication -> second syllable becomes neutral tone 5)
         val pKanKan = TextFrontend.phonemize("看看", d, sym)
         assertArrayEquals(intArrayOf(0, 4, 4, 5, 5, 0), pKanKan.stress)
+
+        // 5. "第一天" (一 in ordinals keeps tone 1 even before tone 1)
+        val pDiYiTian = TextFrontend.phonemize("第一天", d, sym)
+        assertArrayEquals(intArrayOf(0, 4, 4, 1, 1, 1, 1, 0), pDiYiTian.stress)
+
+        // 6. "看一看" (A-一-A reduplication verb -> 一 becomes neutral tone 5)
+        val pKanYiKan = TextFrontend.phonemize("看一看", d, sym)
+        assertArrayEquals(intArrayOf(0, 4, 4, 5, 5, 4, 4, 0), pKanYiKan.stress)
     }
     @Test
     fun phonemizeTokenLengthsAndNumberNormalizationEdgeCases() {

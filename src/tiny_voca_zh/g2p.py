@@ -155,8 +155,12 @@ def apply_tone_sandhi(words_pinyin: List[Tuple[str, str, int, str]]) -> List[Tup
 
         # '一' sandhi
         if char == "一":
-            # Ordinals: 第一, 一月, 一日 etc.
-            if prev_char in ("第", "周", "初", "礼拜"):
+            next_char = result[i + 1][0] if i + 1 < n else ""
+            # Reduplication verb+一+verb: 看一看, 走一走 -> neutral tone (5)
+            if prev_char and next_char and prev_char == next_char and prev_char not in "一二三四五六七八九十零百千万亿":
+                result[i][3] = 5
+            # Ordinals: 第一, 周一, 初一, 一月, 一日 etc.
+            elif prev_char in ("第", "周", "初", "礼拜"):
                 result[i][3] = 1
             elif next_tone is not None:
                 if next_tone == 4:
@@ -167,7 +171,6 @@ def apply_tone_sandhi(words_pinyin: List[Tuple[str, str, int, str]]) -> List[Tup
                     result[i][3] = 1
             else:
                 result[i][3] = 1
-
     # Rule 3: 3-3 Tone Sandhi (two consecutive 3rd tones -> 2nd + 3rd tone)
     # Applied from right to left or left to right
     for i in range(n - 1):

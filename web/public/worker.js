@@ -212,8 +212,17 @@ function phonemize(text) {
       if (nextTone === 4) parsed[i][3] = 2;
     }
     if (ch === "一") {
-      if (nextTone === 4) parsed[i][3] = 2;
-      else if (nextTone >= 1 && nextTone <= 3) parsed[i][3] = 4;
+      let prevCh = i > 0 ? parsed[i - 1][0] : "";
+      let nextCh = next ? next[0] : "";
+      if (prevCh && nextCh && prevCh === nextCh && !"一二三四五六七八九十零百千万亿".includes(prevCh)) {
+        parsed[i][3] = 5;
+      } else if (prevCh && ("第周初".includes(prevCh) || prevCh === "礼拜")) {
+        parsed[i][3] = 1;
+      } else if (nextTone === 4) {
+        parsed[i][3] = 2;
+      } else if (nextTone >= 1 && nextTone <= 3) {
+        parsed[i][3] = 4;
+      }
     }
   }
   for (let i = 0; i < parsed.length - 1; i++) {

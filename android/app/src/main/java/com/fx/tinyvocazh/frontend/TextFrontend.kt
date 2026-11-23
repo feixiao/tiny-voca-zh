@@ -32,7 +32,8 @@ object TextFrontend {
 
     private const val punctChars = ",.?!;:\"'()—…"
     private const val neutralChars = "的地得了吗呢吧啊呀哪么们子头"
-
+    private const val digitsOrNums = "一二三四五六七八九十零百千万亿"
+    private const val ordinalPrefixes = "第周初"
     // ------------------------------------------------------------------
     // Text normalization
     // ------------------------------------------------------------------
@@ -262,10 +263,20 @@ object TextFrontend {
             if (neutralChars.contains(cur.ch)) parsed[i].tone = 5
             // 不 before 4th tone -> 2nd.
             if (cur.ch == "不" && nextTone == 4) parsed[i].tone = 2
-            // 一 before 4th -> 2nd; before 1/2/3 -> 4th.
+            // 一 before 4th -> 2nd; before 1/2/3 -> 4th; verb+一+verb -> 5; ordinals -> 1.
             if (cur.ch == "一") {
-                if (nextTone == 4) parsed[i].tone = 2
-                else if (nextTone in 1..3) parsed[i].tone = 4
+                val prev = parsed.getOrNull(i - 1)
+                val prevCh = prev?.ch ?: ""
+                val nextCh = next?.ch ?: ""
+                if (prevCh.isNotEmpty() && nextCh.isNotEmpty() && prevCh == nextCh && !digitsOrNums.contains(prevCh)) {
+                    parsed[i].tone = 5
+                } else if (prevCh.isNotEmpty() && (ordinalPrefixes.contains(prevCh) || prevCh == "礼拜")) {
+                    parsed[i].tone = 1
+                } else if (nextTone == 4) {
+                    parsed[i].tone = 2
+                } else if (nextTone in 1..3) {
+                    parsed[i].tone = 4
+                }
             }
         }
         // 3-3 consecutive sandhi, left to right.

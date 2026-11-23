@@ -203,6 +203,22 @@ def test_tone_sandhi():
     assert p_diyi[2] == ("y", 1)
     assert p_diyi[3] == ("i", 1)
 
+
+    # 序数后接词语时的“一”仍保持原调 tone 1
+    # 第一天 -> dì yī tiān
+    p_diyitian = g2p("第一天")
+    assert p_diyitian[2:4] == [("y", 1), ("i", 1)]
+
+    # 动词重叠式 A-一-A 中的“一”读轻声 (tone 5)
+    # 看一看 -> kàn yi kàn
+    p_kanyikan = g2p("看一看")
+    assert p_kanyikan[2:4] == [("y", 5), ("i", 5)]
+    # 走一走 -> zǒu yi zǒu
+    p_zouyizou = g2p("走一走")
+    assert p_zouyizou[2:4] == [("y", 5), ("i", 5)]
+    # 试一试 -> shì yi shì
+    p_shiyishi = g2p("试一试")
+    assert p_shiyishi[2:4] == [("y", 5), ("i", 5)]
     # 3字连读三声变调（2, 2, 3）
     p_zhan = g2p("展览馆")
     assert [t[1] for t in p_zhan] == [2, 2, 2, 2, 3, 3]
