@@ -219,6 +219,29 @@ def test_tone_sandhi():
     # 试一试 -> shì yi shì
     p_shiyishi = g2p("试一试")
     assert p_shiyishi[2:4] == [("y", 5), ("i", 5)]
+
+    # 反复问句与重叠式 A-不-A 中的“不”读轻声 (tone 5)
+    # 好不好 -> hǎo bu hǎo
+    p_haobuhao = g2p("好不好")
+    assert p_haobuhao[2:4] == [("b", 5), ("u", 5)]
+    # 是不是 -> shì bu shì
+    p_shibushi = g2p("是不是")
+    assert p_shibushi[2:4] == [("b", 5), ("u", 5)]
+    # 行不行 -> xíng bu xíng
+    p_xingbuxing = g2p("行不行")
+    assert p_xingbuxing[2:4] == [("b", 5), ("u", 5)]
+    # 去不去 -> qù bu qù
+    p_qubuqu = g2p("去不去")
+    assert p_qubuqu[2:4] == [("b", 5), ("u", 5)]
+    # 对不对 -> duì bu duì
+    p_duibudui = g2p("对不对")
+    assert p_duibudui[2:4] == [("b", 5), ("u", 5)]
+
+    # 语气助词“啦”与“嘛”读轻声 (tone 5)
+    p_haola = g2p("好啦")
+    assert p_haola[2:4] == [("l", 5), ("a", 5)]
+    p_jiushima = g2p("就是嘛")
+    assert p_jiushima[4:6] == [("m", 5), ("a", 5)]
     # 3字连读三声变调（2, 2, 3）
     p_zhan = g2p("展览馆")
     assert [t[1] for t in p_zhan] == [2, 2, 2, 2, 3, 3]
@@ -677,9 +700,13 @@ def test_g2p_tone_sandhi_multi_syllable_and_apical_chains():
     p_heyi = g2p("合二为一")
     assert p_heyi[-2:] == [("y", 1), ("i", 1)]
 
-    # 去不去？: '不' is followed by '去' (tone 4), becomes tone 2
+    # 不去？: '不' is followed by '去' (tone 4), becomes tone 2
+    p_buqu = g2p("不去？")
+    assert p_buqu[0:2] == [("b", 2), ("u", 2)]
+
+    # 去不去？: A-不-A 重叠反问式，'不'读轻声 (tone 5)
     p_qubuqu = g2p("去不去？")
-    assert p_qubuqu[2:4] == [("b", 2), ("u", 2)]
+    assert p_qubuqu[2:4] == [("b", 5), ("u", 5)]
 
     # 要不，: '不' followed by punctuation, maintains tone 4
     p_yaobu = g2p("要不，")

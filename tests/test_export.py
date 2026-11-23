@@ -771,8 +771,8 @@ with(sandbox) {{
 
 const {{ numToChinese, splitSentences, limitPeak, MAPPING, phonemize, setDict }} = fn(sandbox);
 setDict(
-  {{ "第": "di4", "一": "yi1", "天": "tian1", "看": "kan4", "个": "ge4" }},
-  {{ "<bos>": 1, "<eos>": 2, "d": 3, "i": 4, "y": 5, "t": 6, "ian": 7, "k": 8, "an": 9, "g": 10, "e": 11 }}
+  {{ "第": "di4", "一": "yi1", "天": "tian1", "看": "kan4", "个": "ge4", "好": "hao3", "不": "bu4", "是": "shi4", "啦": "la5" }},
+  {{ "<bos>": 1, "<eos>": 2, "d": 3, "i": 4, "y": 5, "t": 6, "ian": 7, "k": 8, "an": 9, "g": 10, "e": 11, "h": 12, "ao": 13, "b": 14, "u": 15, "sh": 16, "ir": 17, "l": 18, "a": 19 }}
 );
 
 function resolveVoiceParams(voice, speed = 1.0, pitchShift, pitchRange = 1.0) {{
@@ -824,6 +824,9 @@ console.log(JSON.stringify({{
   pDiYiTian: phonemize("第一天"),
   pYiGe: phonemize("一个"),
   pYiTian: phonemize("一天"),
+  pHaoBuHao: phonemize("好不好"),
+  pShiBuShi: phonemize("是不是"),
+  pHaoLa: phonemize("好啦"),
 }}));
 """
 
@@ -862,12 +865,14 @@ console.log(JSON.stringify({{
     assert res["shaonv"] == res["f3"]
     assert res["m2"]["voiceIdx"] == 1
 
-    # 4. Phonemize tone sandhi in Web Worker (ordinals, A-一-A reduplication, tone 2/4 sandhi)
+    # 4. Phonemize tone sandhi in Web Worker (ordinals, A-一-A / A-不-A reduplication, particles, tone 2/4 sandhi)
     assert res["pKanYiKan"]["stress"] == [0, 4, 4, 5, 5, 4, 4, 0]
     assert res["pDiYiTian"]["stress"] == [0, 4, 4, 1, 1, 1, 1, 0]
     assert res["pYiGe"]["stress"] == [0, 2, 2, 4, 4, 0]
     assert res["pYiTian"]["stress"] == [0, 4, 4, 1, 1, 0]
-
+    assert res["pHaoBuHao"]["stress"] == [0, 3, 3, 5, 5, 3, 3, 0]
+    assert res["pShiBuShi"]["stress"] == [0, 4, 4, 5, 5, 4, 4, 0]
+    assert res["pHaoLa"]["stress"] == [0, 3, 3, 5, 5, 0]
 
 def test_cross_platform_bundle_metadata_and_frontend_fingerprint_synchronization():
     import json

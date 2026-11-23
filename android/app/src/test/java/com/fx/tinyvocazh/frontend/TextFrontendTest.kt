@@ -202,6 +202,18 @@ class TextFrontendTest {
         // 6. "看一看" (A-一-A reduplication verb -> 一 becomes neutral tone 5)
         val pKanYiKan = TextFrontend.phonemize("看一看", d, sym)
         assertArrayEquals(intArrayOf(0, 4, 4, 5, 5, 4, 4, 0), pKanYiKan.stress)
+
+        // 7. A-不-A (好不好, 是不是 -> 不 becomes neutral tone 5)
+        val pHaoBuHao = TextFrontend.phonemize("好不好", d, sym)
+        val pShiBuShi = TextFrontend.phonemize("是不是", d, sym)
+        assertArrayEquals(intArrayOf(0, 3, 3, 5, 5, 3, 3, 0), pHaoBuHao.stress)
+        assertArrayEquals(intArrayOf(0, 4, 4, 5, 5, 4, 4, 0), pShiBuShi.stress)
+
+        // 8. Modal particles (好啦, 就是嘛 -> neutral tone 5)
+        val pHaoLa = TextFrontend.phonemize("好啦", d, sym)
+        val pJiuShiMa = TextFrontend.phonemize("就是嘛", d, sym)
+        assertArrayEquals(intArrayOf(0, 3, 3, 5, 5, 0), pHaoLa.stress)
+        assertArrayEquals(intArrayOf(0, 4, 4, 4, 4, 5, 5, 0), pJiuShiMa.stress)
     }
     @Test
     fun phonemizeTokenLengthsAndNumberNormalizationEdgeCases() {

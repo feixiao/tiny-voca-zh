@@ -31,7 +31,7 @@ object TextFrontend {
     private val bigUnits = arrayOf("", "万", "亿")
 
     private const val punctChars = ",.?!;:\"'()—…"
-    private const val neutralChars = "的地得了吗呢吧啊呀哪么们子头"
+    private const val neutralChars = "的地得了吗呢吧啊呀哪么们子头啦嘛"
     private const val digitsOrNums = "一二三四五六七八九十零百千万亿"
     private const val ordinalPrefixes = "第周初"
     // ------------------------------------------------------------------
@@ -261,8 +261,17 @@ object TextFrontend {
             if (next != null && cur.ch == next.ch) parsed[i + 1].tone = 5
             // Particle neutral tone.
             if (neutralChars.contains(cur.ch)) parsed[i].tone = 5
-            // 不 before 4th tone -> 2nd.
-            if (cur.ch == "不" && nextTone == 4) parsed[i].tone = 2
+            // 不 before 4th -> 2nd; verb+不+verb -> 5 (neutral).
+            if (cur.ch == "不") {
+                val prev = parsed.getOrNull(i - 1)
+                val prevCh = prev?.ch ?: ""
+                val nextCh = next?.ch ?: ""
+                if (prevCh.isNotEmpty() && nextCh.isNotEmpty() && prevCh == nextCh && !digitsOrNums.contains(prevCh)) {
+                    parsed[i].tone = 5
+                } else if (nextTone == 4) {
+                    parsed[i].tone = 2
+                }
+            }
             // 一 before 4th -> 2nd; before 1/2/3 -> 4th; verb+一+verb -> 5; ordinals -> 1.
             if (cur.ch == "一") {
                 val prev = parsed.getOrNull(i - 1)

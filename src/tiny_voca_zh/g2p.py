@@ -36,7 +36,7 @@ _SORTED_INITIALS = tuple(sorted(INITIALS, key=len, reverse=True))
 
 # Neutral tone particles and suffixes
 NEUTRAL_WORDS = {
-    "的", "地", "得", "了", "着", "过", "吗", "呢", "吧", "啊", "呀", "哪", "么", "们", "子", "头"
+    "的", "地", "得", "了", "着", "过", "吗", "呢", "吧", "啊", "呀", "哪", "么", "们", "子", "头", "啦", "嘛"
 }
 
 
@@ -148,11 +148,14 @@ def apply_tone_sandhi(words_pinyin: List[Tuple[str, str, int, str]]) -> List[Tup
 
         # '不' sandhi
         if char == "不":
-            if next_tone == 4:
+            next_char = result[i + 1][0] if i + 1 < n else ""
+            # Reduplication verb/adj+不+verb/adj: 好不好, 是不是, 行不行, 去不去 -> neutral tone (5)
+            if prev_char and next_char and prev_char == next_char and prev_char not in "一二三四五六七八九十零百千万亿":
+                result[i][3] = 5
+            elif next_tone == 4:
                 result[i][3] = 2
             else:
                 result[i][3] = 4
-
         # '一' sandhi
         if char == "一":
             next_char = result[i + 1][0] if i + 1 < n else ""

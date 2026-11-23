@@ -207,9 +207,15 @@ function phonemize(text) {
     let next = i + 1 < parsed.length ? parsed[i + 1] : null;
     let nextTone = next ? next[3] : 0;
     if (next && ch === next[0]) parsed[i + 1][3] = 5;
-    if ("的地得了吗呢吧啊呀哪么们子头".includes(ch)) parsed[i][3] = 5;
+    if ("的地得了吗呢吧啊呀哪么们子头啦嘛".includes(ch)) parsed[i][3] = 5;
     if (ch === "不") {
-      if (nextTone === 4) parsed[i][3] = 2;
+      let prevCh = i > 0 ? parsed[i - 1][0] : "";
+      let nextCh = next ? next[0] : "";
+      if (prevCh && nextCh && prevCh === nextCh && !"一二三四五六七八九十零百千万亿".includes(prevCh)) {
+        parsed[i][3] = 5;
+      } else if (nextTone === 4) {
+        parsed[i][3] = 2;
+      }
     }
     if (ch === "一") {
       let prevCh = i > 0 ? parsed[i - 1][0] : "";
