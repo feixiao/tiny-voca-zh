@@ -18,7 +18,7 @@ import torch
 
 from tiny_voca_zh.asr import compute_cer, load_asr, transcribe_asr
 from tiny_voca_zh.config import Config
-from tiny_voca_zh.infer import speak_text, load_model
+from tiny_voca_zh.infer import speak_text, load_model, VOICE_ALIASES
 from tiny_voca_zh.tn import normalize_text
 DEFAULT_GOLDEN_SENTENCES = [
     {"id": "golden_001", "speaker": "F1", "category": "daily_greeting", "text": "你好，欢迎使用汉语超轻量级语音合成系统。"},
@@ -70,10 +70,14 @@ def main():
 
     if args.voice:
         v_target = args.voice.strip().upper()
+        canonical_target = VOICE_ALIASES.get(v_target, v_target)
         if args.override_voice:
-            sentences = [{**item, "speaker": v_target} for item in sentences]
+            sentences = [{**item, "speaker": canonical_target} for item in sentences]
         else:
-            sentences = [item for item in sentences if item.get("speaker", "F1").strip().upper() == v_target]
+            sentences = [
+                item for item in sentences
+                if VOICE_ALIASES.get(item.get("speaker", "F1").strip().upper(), item.get("speaker", "F1").strip().upper()) == canonical_target
+            ]
             if not sentences:
                 print(f"[WARNING] No test sentences found matching voice {args.voice!r}.")
 

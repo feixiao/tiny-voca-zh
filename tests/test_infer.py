@@ -416,6 +416,35 @@ def test_evaluate_script_cli(tmp_path, monkeypatch):
     report_f3 = json.loads((out_dir_f3 / "report.json").read_text(encoding="utf-8"))
     assert report_f3["total_sentences"] == 1
     assert report_f3["items"][0]["speaker"] == "F3"
+    # Test evaluate.py with voice alias filter (yujie -> F2)
+    out_dir_alias = tmp_path / "eval_out_alias"
+    monkeypatch.setattr("sys.argv", [
+        "evaluate.py",
+        "--test-set", str(test_jsonl),
+        "--output-dir", str(out_dir_alias),
+        "--voice", "yujie",
+        "--no-asr"
+    ])
+    eval_main()
+    report_alias = json.loads((out_dir_alias / "report.json").read_text(encoding="utf-8"))
+    assert report_alias["total_sentences"] == 1
+    assert report_alias["items"][0]["speaker"] == "F2"
+
+    # Test evaluate.py with voice alias override (少女 -> F3)
+    out_dir_alias_ov = tmp_path / "eval_out_alias_ov"
+    monkeypatch.setattr("sys.argv", [
+        "evaluate.py",
+        "--test-set", str(test_jsonl),
+        "--output-dir", str(out_dir_alias_ov),
+        "--voice", "少女",
+        "--override-voice",
+        "--limit", "2",
+        "--no-asr"
+    ])
+    eval_main()
+    report_alias_ov = json.loads((out_dir_alias_ov / "report.json").read_text(encoding="utf-8"))
+    assert report_alias_ov["total_sentences"] == 2
+    assert all(item["speaker"] == "F3" for item in report_alias_ov["items"])
 def test_golden_test_set_integrity_and_evaluation(tmp_path, monkeypatch):
     import json
     import sys
