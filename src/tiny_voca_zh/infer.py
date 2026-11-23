@@ -267,6 +267,8 @@ def speak_text(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_sh
 def main():
     parser = argparse.ArgumentParser(description="Mandarin Chinese Text-to-Speech CLI (tiny-voca-zh)")
     parser.add_argument("--checkpoint", type=Path, default=None, help="Path to .pt checkpoint")
+    parser.add_argument("--device", type=str, default="cpu", help="Compute device (e.g. cpu, cuda, mps)")
+    parser.add_argument("--peak", type=float, default=PEAK, help="Peak audio amplitude limiter threshold (default: 0.99)")
     parser.add_argument("--text", type=str, default="你好！欢迎使用汉语超轻量级语音合成系统。")
     parser.add_argument("--text-file", type=Path, default=None, help="Path to plain text file to speak")
     parser.add_argument(
@@ -285,10 +287,10 @@ def main():
     ckpt_path = args.checkpoint or DEFAULT_WEIGHTS
     if ckpt_path.exists():
         print(f"[INFO] Loading trained checkpoint from {ckpt_path}")
-        model = load_model(ckpt_path, "cpu", check_frontend=False)
+        model = load_model(ckpt_path, device=args.device, check_frontend=False)
     else:
         print("[WARNING] Trained checkpoint not found. Using initialized model.")
-        model = TinyVocaZh(Config()).eval()
+        model = TinyVocaZh(Config()).to(args.device).eval()
 
     if args.text_file and args.text_file.exists():
         raw_text = args.text_file.read_text(encoding="utf-8").strip()
@@ -300,11 +302,11 @@ def main():
     audio, utts = speak_text(
         model, raw_text, voice=args.voice,
         speed=args.speed, pitch_shift=args.pitch_shift, pitch_range=args.pitch_range,
-        timbre_tilt=args.timbre_tilt
+        timbre_tilt=args.timbre_tilt, peak=args.peak
     )
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    sf.write(str(args.output), audio.numpy(), model.config.sample_rate)
+    sf.write(str(args.output), audio.cpu().numpy(), model.config.sample_rate)
     print(f"Saved clear audio to {args.output} ({len(audio)/model.config.sample_rate:.2f}s, {model.config.sample_rate}Hz)")
 
 if __name__ == "__main__":

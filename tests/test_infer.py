@@ -269,6 +269,20 @@ def test_infer_cli_main(tmp_path, monkeypatch):
     ])
     main()
     assert out_txt.exists() and out_txt.stat().st_size > 1000
+    import soundfile as sf
+    out_device_peak = tmp_path / "dev_peak.wav"
+    monkeypatch.setattr("sys.argv", [
+        "tiny-voca-zh-speak",
+        "--text", "测试设备与峰值限幅参数。",
+        "--voice", "F3",
+        "--device", "cpu",
+        "--peak", "0.90",
+        "--output", str(out_device_peak)
+    ])
+    main()
+    assert out_device_peak.exists() and out_device_peak.stat().st_size > 1000
+    w_loaded, _ = sf.read(str(out_device_peak))
+    assert np.max(np.abs(w_loaded)) <= 0.9001
 def test_generate_audio_cli(tmp_path, monkeypatch):
     import sys
     from pathlib import Path

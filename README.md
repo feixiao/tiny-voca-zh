@@ -67,6 +67,8 @@ make design-voices
 | `--output` | `output.wav` | 输出音频文件路径（24 kHz WAV） |
 | `--checkpoint` | `weights/tiny-voca-zh.pt` | 加载自定义 `.pt` 训练权重 |
 | `--timbre-tilt` | `None` | 倒谱频响倾斜微调（-1.0 到 1.0，正值增强低频胸腔共鸣/御姐音，负值增强高频空气感/少女音） |
+| `--device` | `cpu` | 推理计算设备（`cpu`、`cuda` 或 `mps`） |
+| `--peak` | `0.99` | 防爆音限幅峰值门限（默认 0.99，防止波形溢出削顶） |
 
 ---
 
