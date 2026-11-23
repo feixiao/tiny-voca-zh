@@ -138,9 +138,18 @@ def normalize_numbers(text: str) -> str:
 
 
 def normalize_decimal_or_int(num_str: str) -> str:
+    num_str = num_str.strip()
+    if not num_str:
+        return "零"
     if "." in num_str:
         p1, p2 = num_str.split(".", 1)
-        return f"{num_to_chinese_int(int(p1))}点{digits_to_chinese(p2)}"
+        is_neg = p1.startswith("-")
+        if is_neg:
+            p1 = p1[1:]
+        prefix = "负" if is_neg else ""
+        int_val = "零" if not p1 else num_to_chinese_int(int(p1))
+        dec_part = digits_to_chinese(p2)
+        return f"{prefix}{int_val}点{dec_part}" if dec_part else f"{prefix}{int_val}"
     return num_to_chinese_int(int(num_str))
 
 

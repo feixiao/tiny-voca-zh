@@ -694,3 +694,27 @@ def test_g2p_tone_sandhi_multi_syllable_and_apical_chains():
     for tok, s in zip(ph.tokens, ph.stress):
         if tok in (",", "."):
             assert s == 0
+
+
+def test_normalize_decimal_or_int_robustness():
+    from tiny_voca_zh.tn import normalize_decimal_or_int
+
+    # 1. Leading dot (omitted zero integer part)
+    assert normalize_decimal_or_int(".5") == "零点五"
+    assert normalize_decimal_or_int(".125") == "零点一二五"
+    assert normalize_decimal_or_int("-.5") == "负零点五"
+
+    # 2. Trailing dot (omitted decimal part)
+    assert normalize_decimal_or_int("5.") == "五"
+    assert normalize_decimal_or_int("100.") == "一百"
+
+    # 3. Empty or whitespace string fallback
+    assert normalize_decimal_or_int("") == "零"
+    assert normalize_decimal_or_int("   ") == "零"
+
+    # 4. Standard integers and signed numbers
+    assert normalize_decimal_or_int("0") == "零"
+    assert normalize_decimal_or_int("42") == "四十二"
+    assert normalize_decimal_or_int("-42") == "负四十二"
+    assert normalize_decimal_or_int("0.05") == "零点零五"
+    assert normalize_decimal_or_int("-0.05") == "负零点零五"
