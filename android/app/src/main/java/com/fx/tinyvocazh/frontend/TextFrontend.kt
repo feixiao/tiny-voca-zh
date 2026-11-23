@@ -37,11 +37,28 @@ object TextFrontend {
     // Text normalization
     // ------------------------------------------------------------------
 
+    fun normalizeDecimalOrInt(str: String): String {
+        val s = str.trim()
+        if (s.isEmpty()) return "零"
+        if ("." in s) {
+            val parts = s.split(".", limit = 2)
+            var p1 = parts[0]
+            val p2 = if (parts.size > 1) parts[1] else ""
+            val isNeg = p1.startsWith("-")
+            if (isNeg) p1 = p1.substring(1)
+            val prefix = if (isNeg) "负" else ""
+            val intPart = if (p1.isEmpty()) "零" else (p1.toLongOrNull()?.let { numToChinese(it) } ?: "零")
+            val decPart = p2.map { digits[it] ?: it.toString() }.joinToString("")
+            return prefix + intPart + (if (decPart.isNotEmpty()) "点" + decPart else "")
+        }
+        return s.toLongOrNull()?.let { numToChinese(it) } ?: s
+    }
+
     fun normalizeNumbers(text: String): String {
         var t = text.replace(Regex("""(\d{2,4})年""")) { m ->
             m.groupValues[1].map { digits[it] ?: it.toString() }.joinToString("") + "年"
         }
-        t = t.replace(Regex("""(\d{1,2}):(\d{2})""")) { m ->
+        t = t.replace(Regex("""(?<!\d)(\d{1,2}):(\d{2})(?!\d)""")) { m ->
             val h = m.groupValues[1].toLong()
             val mi = m.groupValues[2].toLong()
             numToChinese(h) + "点" + when (mi) {
@@ -50,20 +67,46 @@ object TextFrontend {
                 else -> numToChinese(mi) + "分"
             }
         }
-        t = t.replace(Regex("""[¥￥](\d+(\.\d+)?)""")) { m ->
-            numToChinese(m.groupValues[1].toDouble().toLong()) + "元"
+        t = t.replace(Regex("""(-?(?:\d+(\.\d+)?|\.\d+))\s*(?:℃|°[Cc])""")) { m ->
+            val v = m.groupValues[1]
+            if (v.startsWith("-")) {
+                "零下" + normalizeDecimalOrInt(v.substring(1)) + "摄氏度"
+            } else {
+                normalizeDecimalOrInt(v) + "摄氏度"
+            }
         }
-        t = t.replace(Regex("""(\d+(\.\d+)?)%""")) { m ->
-            "百分之" + numToChinese(m.groupValues[1].toDouble().toLong())
+        t = t.replace(Regex("""(-?)[¥￥](\d+(\.\d+)?|\.\d+)""")) { m ->
+            val prefix = if (m.groupValues[1] == "-") "负" else ""
+            prefix + normalizeDecimalOrInt(m.groupValues[2]) + "元"
         }
-        t = t.replace(Regex("""(\d+)\.(\d+)""")) { m ->
-            numToChinese(m.groupValues[1].toLong()) + "点" +
-                m.groupValues[2].map { digits[it] ?: it.toString() }.joinToString("")
+        t = t.replace(Regex("""(-?(?:\d+(\.\d+)?|\.\d+))%""")) { m ->
+            val v = m.groupValues[1]
+            if (v.startsWith("-")) {
+                "负百分之" + normalizeDecimalOrInt(v.substring(1))
+            } else {
+                "百分之" + normalizeDecimalOrInt(v)
+            }
         }
-        t = t.replace(Regex("""\d{7,}""")) { m ->
+        t = t.replace(Regex("""(?<!\d)(\d+)/(\d+)(?!\d)""")) { m ->
+            val n = m.groupValues[1].toLong()
+            val d = m.groupValues[2].toLong()
+            numToChinese(d) + "分之" + numToChinese(n)
+        }
+        t = t.replace(Regex("""(?<![a-zA-Z0-9])(-?)(\d+)?\.(\d+)(?!\d)""")) { m ->
+            val prefix = if (m.groupValues[1] == "-") "负" else ""
+            val intPart = if (m.groupValues[2].isNotEmpty()) {
+                m.groupValues[2].toLongOrNull()?.let { numToChinese(it) } ?: "零"
+            } else "零"
+            val decPart = m.groupValues[3].map { digits[it] ?: it.toString() }.joinToString("")
+            prefix + intPart + "点" + decPart
+        }
+        t = t.replace(Regex("""(?<!\d)\d{7,}(?!\d)""")) { m ->
             m.value.map { digits[it] ?: it.toString() }.joinToString("")
         }
-        t = t.replace(Regex("""\d+""")) { m ->
+        t = t.replace(Regex("""(?<![a-zA-Z0-9])-(0|[1-9]\d*)(?!\d)""")) { m ->
+            "负" + (m.groupValues[1].toLongOrNull()?.let { numToChinese(it) } ?: m.groupValues[1])
+        }
+        t = t.replace(Regex("""(?<!\d)\d+(?!\d)""")) { m ->
             m.value.toLongOrNull()?.let { numToChinese(it) } ?: m.value
         }
         return t

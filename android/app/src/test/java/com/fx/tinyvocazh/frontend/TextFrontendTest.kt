@@ -114,6 +114,18 @@ class TextFrontendTest {
         assertEquals("三点一四", TextFrontend.normalizeNumbers("3.14"))
         assertEquals("一三八零零一三八零零零", TextFrontend.normalizeNumbers("13800138000"))
         assertEquals("二百一十", TextFrontend.normalizeNumbers("210"))
+        assertEquals("今天气温二十五摄氏度", TextFrontend.normalizeNumbers("今天气温25℃"))
+        assertEquals("夜间最低零下五摄氏度", TextFrontend.normalizeNumbers("夜间最低-5°C"))
+        assertEquals("极寒零下三十八点五摄氏度", TextFrontend.normalizeNumbers("极寒-38.5℃"))
+        assertEquals("亏损负五十元", TextFrontend.normalizeNumbers("亏损-¥50"))
+        assertEquals("微额零点五元", TextFrontend.normalizeNumbers("微额¥.5"))
+        assertEquals("回撤负百分之二十", TextFrontend.normalizeNumbers("回撤-20%"))
+        assertEquals("小幅增长百分之零点五", TextFrontend.normalizeNumbers("小幅增长.5%"))
+        assertEquals("下调负百分之零点五", TextFrontend.normalizeNumbers("下调-.5%"))
+        assertEquals("浮点数零点五", TextFrontend.normalizeNumbers("浮点数.5"))
+        assertEquals("负小数负零点二五", TextFrontend.normalizeNumbers("负小数-0.25"))
+        assertEquals("温度负五度", TextFrontend.normalizeNumbers("温度-5度"))
+        assertEquals("差值五-三", TextFrontend.normalizeNumbers("差值5-3"))
     }
 
     @Test

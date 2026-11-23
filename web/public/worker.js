@@ -89,18 +89,51 @@ function numToChinese(n) {
   return res || "零";
 }
 
+function normalizeDecimalOrInt(str) {
+  str = String(str).trim();
+  if (!str) return "零";
+  if (str.includes(".")) {
+    let parts = str.split(".");
+    let p1 = parts[0];
+    let p2 = parts[1] || "";
+    let isNeg = p1.startsWith("-");
+    if (isNeg) p1 = p1.slice(1);
+    let prefix = isNeg ? "负" : "";
+    let intPart = !p1 ? "零" : numToChinese(parseInt(p1, 10));
+    let decPart = p2.split("").map(x => DIGITS[x] || x).join("");
+    return prefix + intPart + (decPart ? "点" + decPart : "");
+  }
+  return numToChinese(parseInt(str, 10));
+}
+
 function normalizeNumbers(text) {
   text = text.replace(/(\d{2,4})年/g, (_, y) => y.split("").map(d => DIGITS[d] || d).join("") + "年");
-  text = text.replace(/(\d{1,2}):(\d{2})/g, (_, h, m) => {
+  text = text.replace(/(?<!\d)(\d{1,2}):(\d{2})(?!\d)/g, (_, h, m) => {
     let hs = numToChinese(parseInt(h, 10));
     let mi = parseInt(m, 10);
     return hs + "点" + (mi === 0 ? "整" : (mi === 30 ? "半" : numToChinese(mi) + "分"));
   });
-  text = text.replace(/[¥￥](\d+(\.\d+)?)/g, (_, val) => numToChinese(Math.floor(parseFloat(val))) + "元");
-  text = text.replace(/(\d+(\.\d+)?)%/g, (_, val) => "百分之" + numToChinese(Math.floor(parseFloat(val))));
-  text = text.replace(/(\d+)\.(\d+)/g, (_, i, d) => numToChinese(parseInt(i, 10)) + "点" + d.split("").map(x => DIGITS[x] || x).join(""));
-  text = text.replace(/\d{7,}/g, m => m.split("").map(x => DIGITS[x] || x).join(""));
-  text = text.replace(/\d+/g, m => numToChinese(parseInt(m, 10)));
+  text = text.replace(/(-?(?:\d+(\.\d+)?|\.\d+))\s*(?:℃|°[Cc])/g, (_, val) => {
+    if (val.startsWith("-")) return "零下" + normalizeDecimalOrInt(val.slice(1)) + "摄氏度";
+    return normalizeDecimalOrInt(val) + "摄氏度";
+  });
+  text = text.replace(/(-?)[¥￥](\d+(\.\d+)?|\.\d+)/g, (_, sign, val) => {
+    let prefix = sign === "-" ? "负" : "";
+    return prefix + normalizeDecimalOrInt(val) + "元";
+  });
+  text = text.replace(/(-?(?:\d+(\.\d+)?|\.\d+))%/g, (_, val) => {
+    if (val.startsWith("-")) return "负百分之" + normalizeDecimalOrInt(val.slice(1));
+    return "百分之" + normalizeDecimalOrInt(val);
+  });
+  text = text.replace(/(?<!\d)(\d+)\/(\d+)(?!\d)/g, (_, n, d) => numToChinese(parseInt(d, 10)) + "分之" + numToChinese(parseInt(n, 10)));
+  text = text.replace(/(?<![a-zA-Z0-9])(-?)(\d+)?\.(\d+)(?!\d)/g, (_, sign, i, d) => {
+    let prefix = sign === "-" ? "负" : "";
+    let intVal = i ? numToChinese(parseInt(i, 10)) : "零";
+    return prefix + intVal + "点" + d.split("").map(x => DIGITS[x] || x).join("");
+  });
+  text = text.replace(/(?<!\d)\d{7,}(?!\d)/g, m => m.split("").map(x => DIGITS[x] || x).join(""));
+  text = text.replace(/(?<![a-zA-Z0-9])-(0|[1-9]\d*)(?!\d)/g, (_, n) => "负" + numToChinese(parseInt(n, 10)));
+  text = text.replace(/(?<!\d)\d+(?!\d)/g, m => numToChinese(parseInt(m, 10)));
   return text;
 }
 
