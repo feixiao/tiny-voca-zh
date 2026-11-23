@@ -256,6 +256,21 @@ def test_make_overfit_subset_multi_speaker(tmp_path):
     for r in res_auto:
         counts_auto[r["speaker"]] = counts_auto.get(r["speaker"], 0) + 1
     assert counts_auto == {"F1": 2, "M1": 2, "F2": 2, "F3": 2}
+    out_file_alias = tmp_path / "overfit_alias.jsonl"
+    args_alias = argparse.Namespace(
+        train=train_file,
+        output=out_file_alias,
+        count=8,
+        speakers="标准女声,标准男声,御姐音,少女音",
+    )
+    ret_alias = cmd_make_overfit_subset(args_alias)
+    assert ret_alias == 0
+    res_alias = [json.loads(line) for line in out_file_alias.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(res_alias) == 8
+    counts_alias = {}
+    for r in res_alias:
+        counts_alias[r["speaker"]] = counts_alias.get(r["speaker"], 0) + 1
+    assert counts_alias == {"F1": 2, "M1": 2, "F2": 2, "F3": 2}
 
 def test_split_dataset_multi_speaker(tmp_path, monkeypatch):
     import sys
