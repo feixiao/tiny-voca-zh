@@ -142,14 +142,20 @@ def pulse_train(f0, sample_rate, hop, limit=0.22, phase=None, max_harmonics=64, 
         wave = core + (harmonics - whole) * torch.cos((whole + 1) * theta)
         return (wave * torch.sqrt(2.0 / harmonics)).float()
 
-    k = torch.arange(1, max_harmonics + 1, device=f0.device, dtype=calc_dtype)
-    h_freq = frequency.unsqueeze(-1) * k
     cutoff = limit * sample_rate
+    if f0.device.type == "cpu":
+        active_k = min(max_harmonics, max(1, int(cutoff / float(frequency.min().clamp_min(1.0)))))
+    else:
+        active_k = max_harmonics
+    theta32 = torch.remainder(theta, 2 * math.pi).float()
+    freq32 = frequency.float()
+    k = torch.arange(1, active_k + 1, device=f0.device, dtype=torch.float32)
+    h_freq = freq32.unsqueeze(-1) * k
     amp = ((cutoff - h_freq) / (0.25 * cutoff)).clamp(0.0, 1.0)
     phi = math.pi * k * (k - 1) / 32.0
-    wave = (amp * torch.cos(theta.unsqueeze(-1) * k + phi)).sum(-1)
+    wave = (amp * torch.cos(theta32.unsqueeze(-1) * k + phi)).sum(-1)
     power = (0.5 * (amp ** 2).sum(-1)).clamp_min(1e-6)
-    return (wave / torch.sqrt(power)).float()
+    return wave / torch.sqrt(power)
 
 
 def smooth_voiced_gate(voiced, hop):
