@@ -1169,6 +1169,35 @@ def test_train_cli_main(tmp_path, monkeypatch):
     wave_out, _, _ = speak(loaded_model, "训练产出物推理测试。", voice="F2")
     assert len(wave_out) > 0 and torch.isfinite(wave_out).all()
 
+    # 4. Resume checkpoint with custom 4-speaker config (F1, M1, F2, F3) on F1-only fine-tune subset
+    custom_ckpt = tmp_path / "custom_4spk.pt"
+    from tiny_voca_zh.train import export_model
+    m4 = TinyVocaZh(Config(speakers=("F1", "M1", "F2", "F3")))
+    export_model(m4, custom_ckpt, step=5)
+    f1_row = dict(row0, speaker="F1")
+    f1_jsonl = tmp_path / "train_f1.jsonl"
+    f1_jsonl.write_text(json.dumps(f1_row) + "\n", encoding="utf-8")
+    resume_out = tmp_path / "run_resume"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tiny-voca-zh-train",
+            "--train", str(f1_jsonl),
+            "--output", str(resume_out),
+            "--resume", str(custom_ckpt),
+            "--fine-tune",
+            "--steps", "1",
+            "--log-every", "1",
+            "--save-every", "1",
+            "--device", "cpu",
+            "--seed", "42",
+        ],
+    )
+    train_main()
+    resumed_model = load_model(resume_out / "checkpoint_000001.pt", device="cpu", check_frontend=False)
+    assert resumed_model.config.speakers == ("F1", "M1", "F2", "F3")
+
 
 def test_model_dsp_and_transformer_primitives():
     from tiny_voca_zh.model import (

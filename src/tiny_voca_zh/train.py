@@ -236,7 +236,13 @@ def main():
 
     torch.manual_seed(args.seed)
     args.output.mkdir(parents=True, exist_ok=True)
-    cfg = Config()
+    resume_ckpt = None
+    cfg_speakers = Config().speakers
+    if args.resume and args.resume.exists():
+        resume_ckpt = torch.load(args.resume, map_location="cpu", weights_only=True)
+        if isinstance(resume_ckpt, dict) and isinstance(resume_ckpt.get("config"), dict) and "speakers" in resume_ckpt["config"]:
+            cfg_speakers = tuple(resume_ckpt["config"]["speakers"])
+    cfg = Config(speakers=cfg_speakers)
 
     print(f"=== Starting tiny-voca-zh Training ===")
     print(f"Device: {device}")
@@ -278,10 +284,10 @@ def main():
         if args.freeze_vocoder_steps:
             set_vocoder_trainable(system.model, False)
             print(f"[INFO] SourceFilter vocoder frozen through step {args.freeze_vocoder_steps}.")
-    elif args.resume and args.resume.exists():
+    elif resume_ckpt is not None:
         print(f"[INFO] Loading checkpoint from {args.resume}")
-        ckpt = torch.load(args.resume, map_location="cpu", weights_only=True)
-        pretrained_dict = ckpt.get("model", ckpt)
+        ckpt = resume_ckpt
+        pretrained_dict = ckpt.get("model", ckpt) if isinstance(ckpt, dict) else ckpt
         model_dict = system.model.state_dict()
         filtered = {}
         skipped = []
