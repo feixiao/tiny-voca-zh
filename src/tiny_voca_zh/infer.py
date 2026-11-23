@@ -184,8 +184,7 @@ def _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range, timbre_t
     tokens = torch.tensor([phones.ids], device=device)
     stress = torch.tensor([phones.stress], device=device)
     profile = resolve_voice_profile(voice)
-    target_slot = profile["speaker_slot"]
-    speaker_id = model.config.speakers.index(target_slot) if target_slot in model.config.speakers else 0
+    speaker_id = _resolve_speaker(model, voice)
     speaker = torch.tensor([speaker_id], device=device)
 
     eff_speed = speed * profile.get("speed", 1.0)
@@ -225,27 +224,22 @@ def speak_stream(model, text: str, voice: str = "F1", speed: float = 1.0, pitch_
         sent_finished = finished(sent)
         try:
             phones = phonemize(sent_finished)
-            if len(phones) > model.config.max_tokens - 10:
-                sub_chunks = split_long_clause(sent_finished)
-                for sub in sub_chunks:
+            candidates = split_long_clause(sent_finished) if len(phones) > model.config.max_tokens - 10 else (None,)
+            for sub in candidates:
+                if sub is None:
+                    p = phones
+                else:
                     try:
                         p = phonemize(finished(sub))
-                        w, d = _voice(model, p, voice, speed, pitch_shift, seed, pitch_range, timbre_tilt=timbre_tilt)
-                        if peak is not None:
-                            w = limit_peak(w, peak)
-                        produced += 1
-                        yield w, p, d
                     except NothingToPronounce:
                         continue
-            else:
-                w, d = _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range, timbre_tilt=timbre_tilt)
+                w, d = _voice(model, p, voice, speed, pitch_shift, seed, pitch_range, timbre_tilt=timbre_tilt)
                 if peak is not None:
                     w = limit_peak(w, peak)
                 produced += 1
-                yield w, phones, d
+                yield w, p, d
         except NothingToPronounce:
             continue
-
     if produced == 0:
         raise NothingToPronounce("no pronounceable audio produced")
 
@@ -283,6 +277,8 @@ def main():
     parser.add_argument("--timbre-tilt", type=float, default=None, help="Acoustic spectral tilt override (-1.0 to 1.0)")
     args = parser.parse_args()
 
+    if args.device == "cpu" and torch.get_num_threads() > 2:
+        torch.set_num_threads(1)
     ckpt_path = args.checkpoint or DEFAULT_WEIGHTS
     if ckpt_path.exists():
         print(f"[INFO] Loading trained checkpoint from {ckpt_path}")

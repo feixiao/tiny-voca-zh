@@ -343,8 +343,7 @@ class TinyVocaZh(nn.Module):
         x = (self.tokens(tokens) + self.stress(stress) + self.voices(speakers)[:, None]) * mask[..., None]
         return self.encoder(x, mask), mask
 
-    def expand(self, hidden, durations, token_mask, speakers):
-        """Repeat token states by integer durations and add frame position features."""
+    def _expand_frames(self, hidden, durations, token_mask, speakers):
         if durations.shape != token_mask.shape or bool((durations < 0).any()) or bool((durations[~token_mask] != 0).any()):
             raise ValueError("invalid durations")
         lengths = durations.sum(1)
@@ -356,14 +355,20 @@ class TinyVocaZh(nn.Module):
         ends = durations.cumsum(1)
         frame = torch.arange(size, device=hidden.device)[None].expand(hidden.shape[0], size).contiguous()
         index = torch.searchsorted(ends, frame, right=True).clamp(max=durations.shape[1] - 1)
-        owned = durations.gather(1, index).clamp_min(1)
-        offset = frame - (ends.gather(1, index) - durations.gather(1, index))
+        dur_owned = durations.gather(1, index)
+        owned = dur_owned.clamp_min(1)
+        offset = frame - (ends.gather(1, index) - dur_owned)
         relative = (offset.to(hidden.dtype) + 0.5) / owned
         features = torch.stack((relative, 1 - relative, torch.log1p(owned.to(hidden.dtype)) / 4), dim=-1)
         mask = frame < lengths[:, None]
         expanded = hidden.gather(1, index[..., None].expand(-1, -1, hidden.shape[-1]))
         expanded = expanded + self.frame_position(features) + self.frame_voices(speakers)[:, None]
-        return expanded * mask[..., None], mask, lengths
+        return expanded * mask[..., None], mask, lengths, index
+
+    def expand(self, hidden, durations, token_mask, speakers):
+        """Repeat token states by integer durations and add frame position features."""
+        frames, mask, lengths, _ = self._expand_frames(hidden, durations, token_mask, speakers)
+        return frames, mask, lengths
 
     def predict_prosody(self, frames, frame_mask):
         hidden = self.prosody_stack(frames, frame_mask)
@@ -437,12 +442,8 @@ class TinyVocaZh(nn.Module):
             raise ValueError("speed must be between 0.25 and 4, pitch_shift finite and pitch_range between 0 and 3")
         hidden, mask = self.encode(tokens, stress, lengths, speakers)
         durations = self.predict_durations(hidden, mask, tokens, speed, max_punct_frames=max_punct_frames)
-        frames, frame_mask, frame_lengths = self.expand(hidden, durations, mask, speakers)
+        frames, frame_mask, frame_lengths, owner = self._expand_frames(hidden, durations, mask, speakers)
         prosody_hidden, prosody = self.predict_prosody(frames, frame_mask)
-
-        ends = durations.cumsum(1)
-        frame = torch.arange(frames.shape[1], device=tokens.device)[None].expand(len(lengths), -1).contiguous()
-        owner = torch.searchsorted(ends, frame, right=True).clamp(max=tokens.shape[1] - 1)
         phone = self.phone_tokens[tokens].gather(1, owner) & frame_mask
         if voiced_vowels:
             is_voiced = self.voiced_tokens[tokens].gather(1, owner) & frame_mask
