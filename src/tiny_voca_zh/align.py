@@ -608,7 +608,8 @@ def quality_probe(
     max_one_frame_ratio: float = 0.05,
     min_voicing_flip_accuracy: float = 0.10,
     max_eos_ratio: float = 0.15,
-    max_eos_frames: int = 50
+    max_eos_frames: int = 50,
+    max_consonant_frames: Optional[int] = None
 ) -> QualityProbeResult:
     """Run Quality Control (QC) Probe on alignment durations against acoustic features."""
     total_frames = sum(durations)
@@ -648,6 +649,11 @@ def quality_probe(
         reasons.append(f"eos_frames ({durations[-1]}) > {max_eos_frames}")
     if tot_trans >= 10 and min_voicing_flip_accuracy > 0 and voicing_flip_accuracy < min_voicing_flip_accuracy:
         reasons.append(f"voicing_flip_accuracy ({voicing_flip_accuracy:.3f}) < {min_voicing_flip_accuracy}")
+    if max_consonant_frames is not None:
+        for tok, dur in zip(tokens, durations):
+            if tok in UNVOICED_CONSONANTS and dur > max_consonant_frames:
+                reasons.append(f"consonant_frames ({tok}={dur}) > {max_consonant_frames}")
+                break
 
     passed = len(reasons) == 0
     return QualityProbeResult(

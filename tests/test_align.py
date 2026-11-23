@@ -137,6 +137,14 @@ def test_quality_probe():
     assert qc.eos_ratio < 0.25
     assert qc.passed is True
 
+    # Consonant duration limit testing
+    qc_consonant_fail = quality_probe(durations, tokens, prosody=prosody, max_consonant_frames=7)
+    assert qc_consonant_fail.passed is False
+    assert "consonant_frames" in qc_consonant_fail.reason
+
+    qc_consonant_pass = quality_probe(durations, tokens, prosody=prosody, max_consonant_frames=10)
+    assert qc_consonant_pass.passed is True
+
 
 def test_align_chars_dp_pinyin_homophones():
     text_chars = ["再", "见", "的", "人"]
