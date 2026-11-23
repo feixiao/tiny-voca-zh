@@ -63,7 +63,7 @@ $PYTHON scripts/generate_audio_qwen.py \
     --speaker-m1 "${SPEAKER_M1:-uncle_fu}" \
     --speaker-f2 "${SPEAKER_F2:-vivian}" \
     --speaker-f3 "${SPEAKER_F3:-ono_anna}" \
-    "${EXTRA_GEN_ARGS[@]}"
+    ${EXTRA_GEN_ARGS[@]+"${EXTRA_GEN_ARGS[@]}"}
 MANIFEST="$SYNTH_DIR/manifest.jsonl"
 echo "[Stage 2/4] Audio synthesis complete -> $MANIFEST ($(wc -l < "$MANIFEST" | tr -d ' ') accepted clips)"
 
