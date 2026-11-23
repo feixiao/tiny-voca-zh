@@ -7,7 +7,7 @@ from pathlib import Path
 import random
 
 from tiny_voca_zh.annotate import base_text_id
-
+from tiny_voca_zh.infer import VOICE_ALIASES
 def split_annotations(
     input_file: Path,
     output_dir: Path,
@@ -15,8 +15,14 @@ def split_annotations(
     seed: int = 20261116
 ):
     output_dir.mkdir(parents=True, exist_ok=True)
-    rows = [json.loads(line) for line in input_file.read_text(encoding="utf-8").splitlines() if line.strip()]
-
+    rows = []
+    for line in input_file.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            r = json.loads(line)
+            spk = r.get("speaker")
+            if isinstance(spk, str):
+                r["speaker"] = VOICE_ALIASES.get(spk.strip().upper(), spk)
+            rows.append(r)
     # Group by base sentence ID to strictly prevent cross-set leakage
     by_sentence = {}
     for r in rows:

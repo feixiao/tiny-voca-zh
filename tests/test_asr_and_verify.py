@@ -334,6 +334,22 @@ def test_split_dataset_multi_speaker(tmp_path, monkeypatch):
     va_cli_lines = (cli_out / "validation.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(tr_cli_lines) == 64
     assert len(va_cli_lines) == 16
+    # Verify speaker alias normalization during split
+    input_alias = tmp_path / "raw_alias.jsonl"
+    rows_alias = [
+        {"id": "zh_alias01_f2", "speaker": "御姐", "text": "御姐音别名划分。"},
+        {"id": "zh_alias01_f3", "speaker": "少女", "text": "少女音别名划分。"},
+        {"id": "zh_alias02_m1", "speaker": "Uncle_Fu", "text": "男声别名划分。"},
+        {"id": "zh_alias02_f1", "speaker": "Serena", "text": "女声别名划分。"},
+    ]
+    with input_alias.open("w", encoding="utf-8") as f:
+        for r in rows_alias:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    out_alias_dir = tmp_path / "alias_splits"
+    split_annotations(input_alias, out_alias_dir, val_ratio=0.5, seed=123)
+    spk_tr = {json.loads(line)["speaker"] for line in (out_alias_dir / "train.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()}
+    spk_va = {json.loads(line)["speaker"] for line in (out_alias_dir / "validation.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()}
+    assert spk_tr.union(spk_va) == {"F1", "M1", "F2", "F3"}
 
 def test_annotate_cli_main(tmp_path, monkeypatch):
     import sys
