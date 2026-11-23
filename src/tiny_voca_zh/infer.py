@@ -18,7 +18,6 @@ _SENTENCE_SPLIT = re.compile(r'([。！？!?；;\n]+[”’\'"\)）】》]*)')
 _CLAUSE_SPLIT = re.compile(r'([，,、—：:]+)')
 _CLOSING_PUNCT = "”’'\")）】》"
 DEFAULT_WEIGHTS = Path(__file__).resolve().parent.parent.parent / "weights" / "tiny-voca-zh.pt"
-PEAK = 0.99
 AVAILABLE_VOICES: tuple[str, ...] = ("F1", "M1", "F2", "F3")
 RESERVED_VOICES: tuple[str, ...] = ("M2",)
 

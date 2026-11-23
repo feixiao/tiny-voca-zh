@@ -233,14 +233,16 @@ class SourceFilter(nn.Module):
         samples = frames * c.hop
         with torch.autocast(device_type=hidden.device.type, enabled=False):
             hidden = hidden.float()
-            audible = length_mask(lengths * c.hop, samples)
+            single_full = len(lengths) == 1 and int(lengths[0]) == frames
+            audible = None if single_full else length_mask(lengths * c.hop, samples)
             last = (lengths - 1).clamp_min(0)[:, None]
 
             # Harmonic branch
             h = self.harmonic(hidden)
             split = c.cep_causal + c.cep_anti
             sub = self._subframes(frames, lengths, self.harmonic_steps)
-            here, following = sub // self.harmonic_steps, torch.minimum((sub + 1) // self.harmonic_steps, last)
+            here = sub // self.harmonic_steps
+            following = ((sub + 1) // self.harmonic_steps).clamp_max(frames - 1) if single_full else torch.minimum((sub + 1) // self.harmonic_steps, last)
             causal = 0.5 * (self._take(h[..., :c.cep_causal], here) + self._take(h[..., :c.cep_causal], following)) * self.causal_lifter
             anti = 0.5 * (self._take(h[..., c.cep_causal:split], here) + self._take(h[..., c.cep_causal:split], following)) * self.anti_lifter
             causal = torch.cat((causal[..., :1] + h[..., split:].flatten(1).gather(1, sub)[..., None], causal[..., 1:]), dim=-1)
@@ -269,7 +271,9 @@ class SourceFilter(nn.Module):
                 phase=phase,
                 max_harmonics=getattr(c, "max_harmonics", 64),
                 schroeder=getattr(c, "schroeder_phase", True),
-            ) * audible
+            )
+            if audible is not None:
+                pulses = pulses * audible
             if voiced is not None:
                 if len(lengths) == 1 and voiced.shape[1] == frames:
                     voiced_aligned = voiced.float()
@@ -278,9 +282,11 @@ class SourceFilter(nn.Module):
                 pulses = pulses * smooth_voiced_gate(voiced_aligned, c.hop)
             if noise is None:
                 noise = torch.randn(hidden.shape[0], samples, device=hidden.device)
+            if audible is not None:
+                noise = noise * audible
             wave = (self._shape(pulses, harmonic_response, c.synth_fft, c.synth_hop, self.synth_window)
-                    + self._shape(noise * audible, noise_response, c.noise_fft, c.noise_hop, self.noise_window))
-            return wave * audible
+                    + self._shape(noise, noise_response, c.noise_fft, c.noise_hop, self.noise_window))
+            return wave if audible is None else wave * audible
 
 
 class TinyVocaZh(nn.Module):
