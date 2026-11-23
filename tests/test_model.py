@@ -1530,3 +1530,29 @@ def test_model_synthesize_batching_voiced_priors_and_guards():
     assert not torch.allclose(d_j0["pitch"], d_j1["pitch"])
     assert torch.equal(d_j1["pitch"], d_j1_rep["pitch"])
     assert torch.equal(w_j1, w_j1_rep)
+
+
+def test_pulse_train_harmonic_pruning_and_source_filter_gradients():
+    from tiny_voca_zh.model import SourceFilter, pulse_train
+
+    # 1. Extreme F0 bounds (below min_f0 saturation and above cutoff pruning)
+    for hz in (50.0, 285.0, 6000.0):
+        f0 = torch.full((1, 4), hz)
+        wave = pulse_train(f0, sample_rate=24000, hop=256, limit=0.22, max_harmonics=64, schroeder=True)
+        assert wave.shape == (1, 4 * 256)
+        assert wave.dtype == torch.float32
+        assert torch.isfinite(wave).all()
+
+    # 2. SourceFilter forward/backward autograd safety across timbre_tilt and unequal batch lengths
+    cfg = Config()
+    sf = SourceFilter(cfg)
+    for tilt in (0.0, 0.35, -0.52):
+        hidden = torch.randn(2, 6, cfg.channels, requires_grad=True)
+        f0_b = torch.full((2, 6), 210.0)
+        lengths_b = torch.tensor([6, 4])
+        voiced_b = torch.ones(2, 6)
+        wave = sf(hidden, f0_b, lengths_b, voiced=voiced_b, timbre_tilt=tilt)
+        assert wave.shape == (2, 6 * cfg.hop)
+        assert (wave[1, 4 * cfg.hop:] == 0.0).all()
+        wave.pow(2).mean().backward()
+        assert hidden.grad is not None and torch.isfinite(hidden.grad).all()
