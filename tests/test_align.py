@@ -598,3 +598,58 @@ def test_align_energy_valley_boundary_conditions_and_pinyin_base():
     assert _char_pinyin_base(",") == ","
     assert _char_pinyin_base("A") == "a"
     assert _char_pinyin_base("9") == "9"
+
+
+def test_ctc_viterbi_monotonicity_and_path_duration_conservation():
+    import numpy as np
+    import pytest
+    from tiny_voca_zh.align import ctc_viterbi, path_to_durations, AlignmentSettings
+
+    # 1. AlignmentSettings default invariants
+    settings = AlignmentSettings()
+    assert settings.onset_offset_seconds == -0.015
+    assert settings.min_pause_frames == 4
+    assert settings.energy_window == 512
+    assert settings.min_consonant_frames == 2
+    assert settings.min_vowel_frames == 3
+
+    # 2. ctc_viterbi empty labels validation
+    with pytest.raises(ValueError, match="no labels to align"):
+        ctc_viterbi(np.zeros((10, 5)), labels=[])
+
+    # 3. ctc_viterbi optimal path search and non-decreasing state monotonicity
+    frames, vocab = 16, 6
+    log_probs = np.full((frames, vocab), -20.0, dtype=np.float32)
+    # Token 1 (id 2) active from frame 2..6, Token 2 (id 4) active from frame 8..14
+    log_probs[0:2, 0] = 0.0    # Initial blank
+    log_probs[2:7, 2] = 0.0    # Token 1
+    log_probs[7:9, 0] = 0.0    # Middle blank
+    log_probs[9:15, 4] = 0.0   # Token 2
+    log_probs[15, 0] = 0.0     # Final blank
+
+    path = ctc_viterbi(log_probs, labels=[2, 4], blank=0)
+    assert len(path) == frames
+    assert np.all(np.diff(path) >= 0), "CTC Viterbi path must be monotonically non-decreasing"
+    assert path[0] == 0, "Path must begin at initial blank/label state"
+    assert path[-1] in (3, 4), "Path must terminate at final label/blank state"
+
+    # 4. path_to_durations conservation and bounds across expansion and compression
+    # Exact target matches frames
+    d_exact = path_to_durations(path, num_tokens=2, target_frames=16)
+    assert len(d_exact) == 2
+    assert sum(d_exact) == 16
+    assert all(d >= 1 for d in d_exact)
+
+    # Frame budget expansion (padding / slow speed)
+    d_expand = path_to_durations(path, num_tokens=2, target_frames=30)
+    assert len(d_expand) == 2
+    assert sum(d_expand) == 30
+    assert all(d >= 1 for d in d_expand)
+    assert d_expand[0] > d_exact[0] and d_expand[1] > d_exact[1]
+
+    # Frame budget compression (fast speed)
+    d_compress = path_to_durations(path, num_tokens=2, target_frames=6)
+    assert len(d_compress) == 2
+    assert sum(d_compress) == 6
+    assert all(d >= 1 for d in d_compress)
+    assert d_compress[0] < d_exact[0] and d_compress[1] < d_exact[1]
