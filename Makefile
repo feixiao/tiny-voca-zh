@@ -43,7 +43,7 @@ RESET := \033[0m
         verify-data verify-overfit verify-ablation smoke-test \
         corpus pipeline-16k pipeline-status \
         train train-bg train-status train-mac train-resume _require-verified-snapshot \
-        export-onnx export-web export-android web-serve android-build \
+        export-onnx export-web export-android web-serve android-build android-test \
         clean clean-runs
 
 ##@ 1. 帮助与环境 (Help & Setup)
@@ -364,6 +364,7 @@ export-web: export-onnx ## 导出 ONNX 模型并同步资产到 web/public/asset
 	@mkdir -p web/public/assets
 	@cp weights/tiny-voca-zh.onnx web/public/assets/model.onnx
 	@cp weights/tiny-voca-zh.onnx web/public/assets/tiny-voca-zh.onnx
+	@cp weights/tiny-voca-zh.json web/public/assets/config.json
 	@echo -e "$(GREEN)[SUCCESS] Web 资产同步完成$(RESET)"
 export-android: export-web ## 同步模型和词典资产到 Android 工程 assets
 	@echo -e "$(CYAN)[SYNC] 同步资产到 Android app/src/main/assets...$(RESET)"
@@ -378,6 +379,10 @@ android-build: ## 编译 Android 项目 Debug APK
 	@echo -e "$(CYAN)[ANDROID] 编译 Android Debug 安装包...$(RESET)"
 	@cd android && ./gradlew assembleDebug
 	@echo -e "$(GREEN)[SUCCESS] APK 编译完成 -> android/app/build/outputs/apk/debug/app-debug.apk$(RESET)"
+android-test: ## 运行 Android 平台单元测试 (Kotlin/JUnit)
+	@echo -e "$(CYAN)[ANDROID] 运行 Android 平台单元测试...$(RESET)"
+	@cd android && ./gradlew testDebugUnitTest
+	@echo -e "$(GREEN)[SUCCESS] Android 单元测试全部通过$(RESET)"
 
 ##@ 7. 清理维护 (Clean)
 
