@@ -699,6 +699,24 @@ def test_quick_train_demo_cli(tmp_path, monkeypatch):
     assert len(w_f2) > 0 and torch.isfinite(w_f2).all()
     assert len(w_f3) > 0 and torch.isfinite(w_f3).all()
     assert len(utts_f2) == 1 and len(utts_f3) == 1
+    # Test speaker alias resolution and device option
+    out_alias_ckpt = tmp_path / "test_demo_alias.pt"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "quick_train_demo",
+            "--steps", "1",
+            "--output", str(out_alias_ckpt),
+            "--voices", "御姐,少女",
+            "--device", "cpu",
+        ],
+    )
+    demo_main()
+    assert out_alias_ckpt.exists()
+    ckpt_alias = torch.load(out_alias_ckpt, map_location="cpu", weights_only=True)
+    assert tuple(ckpt_alias["config"]["speakers"]) == ("F2", "F3")
+    assert ckpt_alias["model"]["voices.weight"].shape == (2, 192)
 def test_spectral_loss_and_discriminators():
     from tiny_voca_zh.losses import (
         SpectralLoss, Discriminators, discriminator_loss, generator_gan_loss

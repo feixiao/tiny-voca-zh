@@ -7,6 +7,7 @@ import torch
 from tiny_voca_zh.config import Config
 from tiny_voca_zh.data import collate
 from tiny_voca_zh.losses import Discriminators
+from tiny_voca_zh.infer import VOICE_ALIASES
 from tiny_voca_zh.text import phonemize
 from tiny_voca_zh.train import TrainingSystem, export_model
 
@@ -43,11 +44,23 @@ def main():
     parser.add_argument("--steps", type=int, default=5, help="Number of training steps")
     parser.add_argument("--output", type=Path, default=Path("weights/demo_checkpoint.pt"), help="Output checkpoint path")
     parser.add_argument("--voices", type=str, default=None, help="Comma-separated speaker names, e.g. F1,M1,F2,F3")
+    parser.add_argument("--device", type=str, default=None, help="Device to run on (cuda, mps, cpu)")
     args = parser.parse_args()
 
-    speakers = tuple(v.strip().upper() for v in args.voices.split(",") if v.strip()) if args.voices else ("F1", "M1", "F2", "F3")
+    if args.voices:
+        raw_speakers = [v.strip() for v in args.voices.split(",") if v.strip()]
+        speakers = tuple(VOICE_ALIASES.get(v.upper(), v.upper()) for v in raw_speakers)
+    else:
+        speakers = ("F1", "M1", "F2", "F3")
     cfg = Config(speakers=speakers)
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    if args.device:
+        device = args.device
+    elif torch.cuda.is_available():
+        device = "cuda"
+    elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+        device = "mps"
+    else:
+        device = "cpu"
     print(f"Running quick training demo on {device} with speakers {cfg.speakers}...")
 
     system = TrainingSystem(cfg).to(device)
