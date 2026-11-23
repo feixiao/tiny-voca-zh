@@ -301,7 +301,7 @@ def main():
     export(model, args.output, args.external_noise, args.opset)
     meta_path = args.output.with_suffix(".json")
     meta_path.write_text(json.dumps(metadata(model, ckpt_path), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"Exported ONNX model to {args.output} ({args.output.stat().st_size / 1e6:.1f} MB) and metadata to {meta_path.name}")
+    print(f"Exported ONNX model to {args.output} ({args.output.stat().st_size / 1e6:.1f} MB) and metadata to {meta_path}")
 
 
 if __name__ == "__main__":
