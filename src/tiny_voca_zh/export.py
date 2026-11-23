@@ -167,8 +167,6 @@ class Exportable(nn.Module):
             pulses = pulses * self._smooth_voiced_gate(voiced)
         if noise is None:
             noise = torch.randn_like(pulses)
-        else:
-            noise = noise.index_select(1, torch.arange(c.hop * total, device=hidden.device))
 
         return (self._filter(pulses, harmonic_real, harmonic_imaginary, "synth", c.synth_fft, c.synth_hop)
                 + self._filter(noise, noise_real, noise_imaginary, "noise", c.noise_fft, c.noise_hop))
@@ -191,8 +189,9 @@ class Exportable(nn.Module):
         total = ends[0, -1]
         frame = torch.arange(total, device=tokens.device)[None]
         index = (ends[:, None, :] <= frame[:, :, None]).sum(-1)
-        owned = durations.gather(1, index).clamp_min(1)
-        offset = frame - (ends.gather(1, index) - durations.gather(1, index))
+        dur_owned = durations.gather(1, index)
+        owned = dur_owned.clamp_min(1)
+        offset = frame - (ends.gather(1, index) - dur_owned)
         relative = (offset.to(hidden.dtype) + 0.5) / owned
         features = torch.stack((relative, 1 - relative, torch.log1p(owned.to(hidden.dtype)) / 4), dim=-1)
         expanded = hidden.gather(1, index[..., None].expand(-1, -1, hidden.shape[-1]))
