@@ -519,6 +519,18 @@ def test_design_voice_candidates_cli(tmp_path, monkeypatch):
     assert meta["total_candidates"] == 12
     assert (freeze_dir / "yujie_ref.wav").exists()
     assert (freeze_dir / "shaonv_ref.wav").exists()
+    # Test design_voice_candidates.py with Chinese voice aliases and device
+    cand_dir_alias = tmp_path / "cand_alias"
+    monkeypatch.setattr("sys.argv", [
+        "design_voice_candidates.py",
+        "--output-dir", str(cand_dir_alias),
+        "--voices", "御姐,少女",
+        "--device", "cpu",
+    ])
+    design_main()
+    meta_alias = json.loads((cand_dir_alias / "candidates.json").read_text(encoding="utf-8"))
+    assert meta_alias["total_candidates"] == 12
+    assert meta_alias["voices"] == ["F2", "F3"]
 
 
 def test_design_voice_candidates_four_voices_and_checkpoint_loading(tmp_path, monkeypatch):

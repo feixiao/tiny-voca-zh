@@ -13,7 +13,7 @@ import soundfile as sf
 import torch
 
 from tiny_voca_zh.config import Config
-from tiny_voca_zh.infer import DEFAULT_WEIGHTS, load_model, speak_text, VOICE_PROFILES
+from tiny_voca_zh.infer import DEFAULT_WEIGHTS, load_model, speak_text, VOICE_PROFILES, VOICE_ALIASES
 from tiny_voca_zh.model import TinyVocaZh
 
 AUDITION_SCRIPTS = {
@@ -140,18 +140,18 @@ def main():
     parser.add_argument("--checkpoint", type=Path, default=None, help="Model checkpoint path")
     parser.add_argument("--output-dir", type=Path, default=Path("data/references/candidates"), help="Output directory")
     parser.add_argument("--voices", type=str, default="F2,F3", help="Comma-separated voices (e.g. F2,F3 or F1,M1,F2,F3)")
+    parser.add_argument("--device", type=str, default="cpu", help="Compute device (cpu, mps, cuda)")
     parser.add_argument("--freeze-references", type=Path, default=None, help="Directory to freeze primary reference WAVs")
     args = parser.parse_args()
-
     cfg = Config()
     if args.checkpoint and args.checkpoint.exists():
-        model = load_model(args.checkpoint, "cpu", check_frontend=False)
+        model = load_model(args.checkpoint, device=args.device, check_frontend=False)
     elif DEFAULT_WEIGHTS.exists():
-        model = load_model(DEFAULT_WEIGHTS, "cpu", check_frontend=False)
+        model = load_model(DEFAULT_WEIGHTS, device=args.device, check_frontend=False)
     else:
-        model = TinyVocaZh(cfg).eval()
+        model = TinyVocaZh(cfg).to(args.device).eval()
 
-    target_voices = [v.strip().upper() for v in args.voices.split(",") if v.strip()]
+    target_voices = [VOICE_ALIASES.get(v.strip().upper(), v.strip().upper()) for v in args.voices.split(",") if v.strip()]
     meta = generate_voice_candidates(model, args.output_dir, target_voices, freeze_dir=args.freeze_references)
     print(f"Generated {meta['total_candidates']} candidate audition samples in {args.output_dir}")
 
