@@ -966,3 +966,50 @@ def test_exportable_module_synthesis_determinism_and_multi_voice():
         w_slow, d_slow = exp_tr(tokens, stress, torch.tensor([0]), torch.tensor([0.5]), pitch_shift, pitch_range)
         assert d_fast.sum().item() < d_slow.sum().item()
         assert w_fast.shape[1] < w_slow.shape[1]
+
+
+def test_exportable_response_pulses_and_metadata_contract():
+    import torch
+    from tiny_voca_zh.config import Config
+    from tiny_voca_zh.model import TinyVocaZh
+    from tiny_voca_zh.export import Exportable, metadata
+
+    cfg = Config(speakers=("F1", "M1", "F2", "F3"))
+    model = TinyVocaZh(cfg).eval()
+    exp = Exportable(model)
+
+    # 1. Zero cepstrum produces flat unit frequency response (cos=1, sin=0)
+    c_zero = torch.zeros(1, 1, cfg.cep_causal + cfg.cep_anti)
+    resp_r, resp_i = exp._response(c_zero, exp.harmonic_real, exp.harmonic_imaginary)
+    assert resp_r.shape == (1, 1, cfg.synth_fft // 2 + 1)
+    assert resp_i.shape == (1, 1, cfg.synth_fft // 2 + 1)
+    assert torch.allclose(resp_r, torch.ones_like(resp_r))
+    assert torch.allclose(resp_i, torch.zeros_like(resp_i))
+
+    # 2. DC cepstrum offset scales magnitude exponentially without introducing phase rotation
+    c_dc = torch.zeros(1, 1, cfg.cep_causal + cfg.cep_anti)
+    c_dc[0, 0, 0] = 1.0
+    resp_dc_r, resp_dc_i = exp._response(c_dc, exp.harmonic_real, exp.harmonic_imaginary)
+    assert torch.allclose(resp_dc_r, torch.full_like(resp_dc_r, torch.exp(torch.tensor(1.0))), atol=1e-5)
+    assert torch.allclose(resp_dc_i, torch.zeros_like(resp_dc_i), atol=1e-5)
+
+    # 3. Exportable pulse train generation and crest factor bounding
+    f0_const = torch.full((1, 6), 220.0)
+    pulses = exp._pulses(f0_const)
+    assert pulses.shape == (1, 6 * cfg.hop)
+    assert torch.isfinite(pulses).all()
+    cf = float(pulses.abs().max() / torch.sqrt(torch.mean(pulses ** 2)))
+    assert cf < 5.0, f"Crest factor with Schroeder phase should be low, got {cf:.2f}"
+
+    # 4. Metadata cross-platform schema completeness
+    meta = metadata(model)
+    assert meta["sample_rate"] == 24000
+    assert meta["hop"] == 256
+    assert meta["available_voices"] == ["F1", "M1", "F2", "F3"]
+    assert "F2" in meta["voice_profiles"] and "F3" in meta["voice_profiles"]
+    for v_name in ("F1", "M1", "F2", "F3"):
+        prof = meta["voice_profiles"][v_name]
+        for key in ("speaker_slot", "speed", "pitch_shift", "pitch_range", "timbre_tilt"):
+            assert key in prof, f"Key {key} missing in profile for {v_name}"
+    assert meta["inputs"] == ["tokens", "stress", "voice", "speed", "pitch_shift", "pitch_range"]
+    assert meta["outputs"] == ["audio", "durations"]
