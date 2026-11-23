@@ -883,3 +883,57 @@ def test_speak_stream_mixed_unpronounceable_filtering_and_sentence_invariants():
     chunks_capped = list(speak_stream(model, mixed_text, voice="F3", peak=0.08))
     for w, _, _ in chunks_capped:
         assert w.abs().max().item() <= 0.08001
+def test_load_model_direct_api_and_fallbacks(tmp_path):
+    import pytest
+    from tiny_voca_zh.infer import load_model, speak
+    from tiny_voca_zh.text import frontend_fingerprint
+
+    # 1. Non-existent checkpoint path raises FileNotFoundError
+    with pytest.raises(FileNotFoundError, match="Checkpoint not found"):
+        load_model(tmp_path / "non_existent_weights.pt")
+
+    cfg = Config()
+    model = TinyVocaZh(cfg).eval()
+
+    # 2. Bare state_dict checkpoint loading (without outer wrapper dict)
+    bare_path = tmp_path / "bare_weights.pt"
+    torch.save(model.state_dict(), bare_path)
+    loaded_bare = load_model(bare_path)
+    assert isinstance(loaded_bare, TinyVocaZh)
+    w_bare, _, _ = speak(loaded_bare, "测试纯状态字典加载。", voice="F1", seed=123)
+    assert len(w_bare) > 0 and w_bare.abs().max().item() <= 0.99001
+
+    # 3. Valid checkpoint with frontend fingerprint verification
+    valid_path = tmp_path / "valid_bundle.pt"
+    torch.save({
+        "model": model.state_dict(),
+        "config": {"speakers": ("F1", "M1", "F2", "F3")},
+        "frontend": {"fingerprint": frontend_fingerprint()}
+    }, valid_path)
+    loaded_valid = load_model(valid_path, check_frontend=True)
+    assert loaded_valid.config.speakers == ("F1", "M1", "F2", "F3")
+
+    # 4. Mismatched frontend fingerprint raises ValueError when check_frontend=True
+    mismatched_path = tmp_path / "mismatched_bundle.pt"
+    torch.save({
+        "model": model.state_dict(),
+        "frontend": {"fingerprint": "artificially_incompatible_fingerprint_hash"}
+    }, mismatched_path)
+    with pytest.raises(ValueError, match="Frontend fingerprint mismatch"):
+        load_model(mismatched_path, check_frontend=True)
+
+    # Bypass check when check_frontend=False
+    loaded_bypassed = load_model(mismatched_path, check_frontend=False)
+    assert isinstance(loaded_bypassed, TinyVocaZh)
+
+    # 5. Incompatible / extraneous state keys trigger strict loading failure and filtered fallback
+    noisy_path = tmp_path / "noisy_bundle.pt"
+    noisy_state = {k: v.clone() for k, v in model.state_dict().items()}
+    noisy_state["extraneous_unknown_layer.weight"] = torch.randn(8, 8)
+    noisy_state["text_embed.weight"] = torch.randn(1, 1)  # shape mismatch
+    torch.save({"model": noisy_state}, noisy_path)
+
+    loaded_filtered = load_model(noisy_path)
+    assert isinstance(loaded_filtered, TinyVocaZh)
+    w_filt, _, _ = speak(loaded_filtered, "测试过滤状态字典加载。", voice="F2", seed=456)
+    assert len(w_filt) > 0 and w_filt.abs().max().item() <= 0.99001

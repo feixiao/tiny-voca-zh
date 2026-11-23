@@ -86,11 +86,12 @@ def load_model(path=None, device="cpu", check_frontend=False):
             cfg_kwargs["speakers"] = tuple(state["config"]["speakers"])
     cfg = Config(**cfg_kwargs)
     model = TinyVocaZh(cfg)
+    raw_weights = state["model"] if isinstance(state, dict) and "model" in state else state
     try:
-        model.load_state_dict(state["model"], strict=True)
+        model.load_state_dict(raw_weights, strict=True)
     except RuntimeError:
         filtered = {
-            k: v for k, v in state["model"].items()
+            k: v for k, v in raw_weights.items()
             if k in model.state_dict() and model.state_dict()[k].shape == v.shape
         }
         model.load_state_dict(filtered, strict=False)
