@@ -312,6 +312,27 @@ def test_generate_audio_cli(tmp_path, monkeypatch):
     ])
     gen_main()
     assert out_wav_file.exists() and out_wav_file.stat().st_size > 1000
+
+    # Test explicit checkpoint argument
+    mock_ckpt = tmp_path / "mock_ckpt.pt"
+    from tiny_voca_zh.config import Config
+    from tiny_voca_zh.model import TinyVocaZh
+    torch.save({
+        "model": TinyVocaZh(Config()).state_dict(),
+        "config": Config().to_dict(),
+        "step": 100,
+        "format": 4,
+    }, str(mock_ckpt))
+    out_wav_ckpt = tmp_path / "gen_with_ckpt.wav"
+    monkeypatch.setattr("sys.argv", [
+        "generate_audio.py",
+        "--text", "使用指定检查点生成御姐音测试。",
+        "--checkpoint", str(mock_ckpt),
+        "--voice", "F2",
+        "--output", str(out_wav_ckpt)
+    ])
+    gen_main()
+    assert out_wav_ckpt.exists() and out_wav_ckpt.stat().st_size > 1000
 def test_evaluate_script_cli(tmp_path, monkeypatch):
     import json
     import sys
@@ -501,6 +522,8 @@ def test_design_voice_candidates_four_voices_and_checkpoint_loading(tmp_path, mo
     # 3. Check reference freezing
     assert (freeze_dir / "yujie_ref.wav").stat().st_size > 1000
     assert (freeze_dir / "shaonv_ref.wav").stat().st_size > 1000
+    assert (freeze_dir / "serena_ref.wav").stat().st_size > 1000
+    assert (freeze_dir / "uncle_fu_ref.wav").stat().st_size > 1000
 def test_multi_voice_benchmark_cosine_distance_properties():
     import math
     import sys

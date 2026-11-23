@@ -6,7 +6,7 @@ import soundfile as sf
 import torch
 
 from tiny_voca_zh.config import Config
-from tiny_voca_zh.infer import load_model, speak_text, AVAILABLE_VOICES
+from tiny_voca_zh.infer import DEFAULT_WEIGHTS, load_model, speak_text, AVAILABLE_VOICES
 from tiny_voca_zh.model import TinyVocaZh
 
 
@@ -35,8 +35,9 @@ def main():
         parser.error("either --text or --text-file must be provided")
 
     cfg = Config()
-    if args.checkpoint and args.checkpoint.exists():
-        model = load_model(args.checkpoint, "cpu", check_frontend=False)
+    ckpt_path = args.checkpoint or DEFAULT_WEIGHTS
+    if ckpt_path and ckpt_path.exists():
+        model = load_model(ckpt_path, "cpu", check_frontend=False)
     else:
         model = TinyVocaZh(cfg).eval()
 

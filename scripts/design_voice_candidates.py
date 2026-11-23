@@ -124,7 +124,14 @@ def generate_voice_candidates(
         if f3_file.exists():
             data, sr = sf.read(str(f3_file))
             sf.write(str(freeze_dir / "shaonv_ref.wav"), data, sr)
-
+        f1_file = output_dir / "f1_default_sent1.wav"
+        if f1_file.exists():
+            data, sr = sf.read(str(f1_file))
+            sf.write(str(freeze_dir / "serena_ref.wav"), data, sr)
+        m1_file = output_dir / "m1_default_sent1.wav"
+        if m1_file.exists():
+            data, sr = sf.read(str(m1_file))
+            sf.write(str(freeze_dir / "uncle_fu_ref.wav"), data, sr)
     return meta
 
 
