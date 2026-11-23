@@ -1032,6 +1032,11 @@ def test_exportable_response_pulses_and_metadata_contract():
         prof = meta["voice_profiles"][v_name]
         for key in ("speaker_slot", "speed", "pitch_shift", "pitch_range", "timbre_tilt"):
             assert key in prof, f"Key {key} missing in profile for {v_name}"
+    assert "voice_aliases" in meta
+    assert meta["voice_aliases"]["御姐"] == "F2"
+    assert meta["voice_aliases"]["少女"] == "F3"
+    assert meta["voice_aliases"]["SERENA"] == "F1"
+    assert meta["voice_aliases"]["UNCLE_FU"] == "M1"
     assert meta["inputs"] == ["tokens", "stress", "voice", "speed", "pitch_shift", "pitch_range"]
     assert meta["outputs"] == ["audio", "durations"]
 
