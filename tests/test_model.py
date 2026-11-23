@@ -147,6 +147,14 @@ def test_vocoder_synthesis():
     # Pure unvoiced noise excitation
     wave_unvoiced = model.vocoder(hidden, f0, lengths, voiced=torch.zeros(1, frames))
     assert wave_unvoiced.shape == (1, frames * cfg.hop) and torch.isfinite(wave_unvoiced).all()
+    noise_fixed = torch.randn(1, frames * cfg.hop, generator=torch.Generator().manual_seed(123))
+    unv_pos = model.vocoder(hidden, f0, lengths, noise=noise_fixed, voiced=torch.zeros(1, frames), timbre_tilt=0.35)
+    unv_neg = model.vocoder(hidden, f0, lengths, noise=noise_fixed, voiced=torch.zeros(1, frames), timbre_tilt=-0.52)
+    fft_unv_pos = torch.fft.rfft(unv_pos)
+    fft_unv_neg = torch.fft.rfft(unv_neg)
+    low_unv_pos = (fft_unv_pos[0, :mid].abs().sum() / fft_unv_pos[0].abs().sum().clamp_min(1e-6)).item()
+    low_unv_neg = (fft_unv_neg[0, :mid].abs().sum() / fft_unv_neg[0].abs().sum().clamp_min(1e-6)).item()
+    assert low_unv_pos > low_unv_neg, f"Expected unvoiced low_pos ({low_unv_pos:.4f}) > low_neg ({low_unv_neg:.4f})"
 
     # All 4 personas vocoder synthesis and waveform separation
     from tiny_voca_zh.infer import VOICE_PROFILES

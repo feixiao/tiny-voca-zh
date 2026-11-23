@@ -247,6 +247,8 @@ class SourceFilter(nn.Module):
             sub = self._subframes(frames, lengths, self.noise_steps)
             shape = self._take(n[..., :c.noise_cep], sub // self.noise_steps) * self.noise_lifter
             shape = torch.cat((shape[..., :1] + n[..., c.noise_cep:].flatten(1).gather(1, sub)[..., None], shape[..., 1:]), dim=-1)
+            if timbre_tilt != 0.0:
+                shape[..., 1] = shape[..., 1] + 0.5 * timbre_tilt
             noise_response = cepstrum_response(shape, None, c.noise_fft)
 
             if len(lengths) == 1 and f0.shape[1] == frames:
