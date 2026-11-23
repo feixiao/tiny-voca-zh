@@ -36,12 +36,13 @@ def main():
     else:
         parser.error("either --text or --text-file must be provided")
 
-    cfg = Config()
+    if args.device == "cpu" and torch.get_num_threads() > 2:
+        torch.set_num_threads(1)
     ckpt_path = args.checkpoint or DEFAULT_WEIGHTS
     if ckpt_path and ckpt_path.exists():
         model = load_model(ckpt_path, device=args.device, check_frontend=False)
     else:
-        model = TinyVocaZh(cfg).to(args.device).eval()
+        model = TinyVocaZh(Config()).to(args.device).eval()
 
     wave, _ = speak_text(
         model, text, voice=args.voice,
@@ -49,8 +50,9 @@ def main():
         timbre_tilt=args.timbre_tilt, peak=args.peak
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    sf.write(str(args.output), wave.cpu().numpy(), cfg.sample_rate)
-    print(f"Generated {args.output} ({len(wave)/cfg.sample_rate:.2f}s, {cfg.sample_rate}Hz)")
+    sr = model.config.sample_rate
+    sf.write(str(args.output), wave.cpu().numpy(), sr)
+    print(f"Generated {args.output} ({len(wave)/sr:.2f}s, {sr}Hz)")
 
 
 if __name__ == "__main__":

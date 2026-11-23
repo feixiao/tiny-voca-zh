@@ -13,7 +13,7 @@ import soundfile as sf
 import torch
 
 from tiny_voca_zh.config import Config
-from tiny_voca_zh.infer import DEFAULT_WEIGHTS, load_model, speak_text, VOICE_PROFILES, VOICE_ALIASES
+from tiny_voca_zh.infer import DEFAULT_WEIGHTS, load_model, speak_text, VOICE_PROFILES, canonical_speaker
 from tiny_voca_zh.model import TinyVocaZh
 
 AUDITION_SCRIPTS = {
@@ -151,7 +151,7 @@ def main():
     else:
         model = TinyVocaZh(cfg).to(args.device).eval()
 
-    target_voices = [VOICE_ALIASES.get(v.strip().upper(), v.strip().upper()) for v in args.voices.split(",") if v.strip()]
+    target_voices = [canonical_speaker(v) for v in args.voices.split(",") if v.strip()]
     meta = generate_voice_candidates(model, args.output_dir, target_voices, freeze_dir=args.freeze_references)
     print(f"Generated {meta['total_candidates']} candidate audition samples in {args.output_dir}")
 

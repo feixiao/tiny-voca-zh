@@ -26,7 +26,7 @@ from tiny_voca_zh.annotate import base_text_id
 from tiny_voca_zh.asr import compute_cer, load_asr, transcribe_asr
 from tiny_voca_zh.config import Config
 from tiny_voca_zh.data import AnnotatedDataset, collate
-from tiny_voca_zh.infer import limit_peak, VOICE_ALIASES
+from tiny_voca_zh.infer import limit_peak, canonical_speaker
 from tiny_voca_zh.model import TinyVocaZh
 from tiny_voca_zh.text import CONSONANTS, PUNCTUATION, VOWELS, frontend_fingerprint, phonemize
 from tiny_voca_zh.train import TrainingSystem
@@ -283,8 +283,7 @@ def cmd_asr_floor(args) -> int:
     for rec in sanity_rows:
         text = _resolve_text(rec, manifest_map)
         p = phonemize(text)
-        spk_name = rec.get("speaker", "F1")
-        spk_name = VOICE_ALIASES.get(spk_name.strip().upper(), spk_name.strip().upper())
+        spk_name = canonical_speaker(rec.get("speaker", "F1"))
         spk_idx = cfg.speakers.index(spk_name) if spk_name in cfg.speakers else 0
         tokens = torch.tensor([p.ids], dtype=torch.long)
         stress = torch.tensor([p.stress], dtype=torch.long)
@@ -549,14 +548,14 @@ def _pick_diverse_rows(cand: list[dict], count: int) -> list[dict]:
 def cmd_make_overfit_subset(args) -> int:
     rows = _read_jsonl(args.train)
     if getattr(args, "speakers", None):
-        target_speakers = [VOICE_ALIASES.get(s.strip().upper(), s.strip().upper()) for s in args.speakers.split(",") if s.strip()]
+        target_speakers = [canonical_speaker(s) for s in args.speakers.split(",") if s.strip()]
     else:
-        found_speakers = sorted(set(VOICE_ALIASES.get(r.get("speaker", "F1").strip().upper(), r.get("speaker", "F1").strip().upper()) for r in rows))
+        found_speakers = sorted(set(canonical_speaker(r.get("speaker", "F1")) for r in rows))
         target_speakers = found_speakers if found_speakers else ["F1", "M1"]
     per_spk = args.count // len(target_speakers)
     picked = []
     for spk in target_speakers:
-        cand = [r for r in rows if VOICE_ALIASES.get(r.get("speaker", "F1").strip().upper(), r.get("speaker", "F1").strip().upper()) == spk]
+        cand = [r for r in rows if canonical_speaker(r.get("speaker", "F1")) == spk]
         if len(cand) < per_spk:
             raise ValueError(f"Not enough {spk} rows ({len(cand)} < {per_spk}) in {args.train}")
         picked.extend(_pick_diverse_rows(cand, per_spk))
@@ -712,12 +711,12 @@ def cmd_make_ablation_splits(args) -> int:
     shared_ids = sorted(set(clean_train.keys()) & set(dirty_train.keys()))
 
     if getattr(args, "speakers", None):
-        target_speakers = [VOICE_ALIASES.get(s.strip().upper(), s.strip().upper()) for s in args.speakers.split(",") if s.strip()]
+        target_speakers = [canonical_speaker(s) for s in args.speakers.split(",") if s.strip()]
     else:
-        found_speakers = sorted(set(VOICE_ALIASES.get(clean_train[uid].get("speaker", "F1").strip().upper(), clean_train[uid].get("speaker", "F1").strip().upper()) for uid in shared_ids))
+        found_speakers = sorted(set(canonical_speaker(clean_train[uid].get("speaker", "F1")) for uid in shared_ids))
         target_speakers = found_speakers if found_speakers else ["F1", "M1"]
 
-    ids_by_spk = {spk: [uid for uid in shared_ids if VOICE_ALIASES.get(clean_train[uid].get("speaker", "F1").strip().upper(), clean_train[uid].get("speaker", "F1").strip().upper()) == spk] for spk in target_speakers}
+    ids_by_spk = {spk: [uid for uid in shared_ids if canonical_speaker(clean_train[uid].get("speaker", "F1")) == spk] for spk in target_speakers}
     valid_spks = [spk for spk, ids in ids_by_spk.items() if len(ids) > 0]
     if not valid_spks:
         raise ValueError(f"Insufficient shared clean/dirty utterances for speakers: {target_speakers}")

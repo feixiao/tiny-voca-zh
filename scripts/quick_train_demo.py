@@ -7,7 +7,7 @@ import torch
 from tiny_voca_zh.config import Config
 from tiny_voca_zh.data import collate
 from tiny_voca_zh.losses import Discriminators
-from tiny_voca_zh.infer import VOICE_ALIASES
+from tiny_voca_zh.infer import canonical_speaker
 from tiny_voca_zh.text import phonemize
 from tiny_voca_zh.train import TrainingSystem, export_model
 
@@ -48,8 +48,7 @@ def main():
     args = parser.parse_args()
 
     if args.voices:
-        raw_speakers = [v.strip() for v in args.voices.split(",") if v.strip()]
-        speakers = tuple(VOICE_ALIASES.get(v.upper(), v.upper()) for v in raw_speakers)
+        speakers = tuple(canonical_speaker(v) for v in args.voices.split(",") if v.strip())
     else:
         speakers = ("F1", "M1", "F2", "F3")
     cfg = Config(speakers=speakers)

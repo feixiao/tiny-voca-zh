@@ -7,7 +7,7 @@ from pathlib import Path
 import random
 
 from tiny_voca_zh.annotate import base_text_id
-from tiny_voca_zh.infer import VOICE_ALIASES
+from tiny_voca_zh.infer import canonical_speaker
 def split_annotations(
     input_file: Path,
     output_dir: Path,
@@ -21,7 +21,7 @@ def split_annotations(
             r = json.loads(line)
             spk = r.get("speaker")
             if isinstance(spk, str):
-                r["speaker"] = VOICE_ALIASES.get(spk.strip().upper(), spk)
+                r["speaker"] = canonical_speaker(spk)
             rows.append(r)
     # Group by base sentence ID to strictly prevent cross-set leakage
     by_sentence = {}
