@@ -184,9 +184,13 @@ def test_extract_features_speaker_profiles():
 
     personas_test = [
         ("F1", 245.0),
+        ("标准女声", 245.0),
         ("M1", 180.0),
+        ("标准男声", 180.0),
         ("F2", 185.0),
+        ("御姐音", 185.0),
         ("F3", 285.0),
+        ("少女音", 285.0),
     ]
 
     for spk, target_hz in personas_test:

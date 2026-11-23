@@ -14,6 +14,7 @@ import soundfile as sf
 import torch
 
 from .config import Config
+from .infer import VOICE_ALIASES
 from .journal import append, atomic_json, file_hash, json_safe
 
 
@@ -49,12 +50,13 @@ def extract_features(wave: np.ndarray, config: Config, speaker: str = "F1"):
     energy = torch.log(rms.clamp_min(1e-5))
 
     # Speaker-aware F0 tracking limits with customized window length and octave rescue
-    spk_upper = speaker.upper()
-    if spk_upper.startswith("M"):
+    spk_raw = speaker.strip().upper()
+    spk_canonical = VOICE_ALIASES.get(spk_raw, spk_raw)
+    if spk_canonical.startswith("M"):
         f0_min, f0_max, ref_hz, pyin_frame_length = 55.0, 320.0, 160.0, 2048
-    elif spk_upper in ("F2", "YUJIE", "VIVIAN", "ELENA"):
+    elif spk_canonical in ("F2", "YUJIE", "VIVIAN", "ELENA"):
         f0_min, f0_max, ref_hz, pyin_frame_length = 85.0, 360.0, 180.0, 1536
-    elif spk_upper in ("F3", "SHAONV", "MIA", "ANNA"):
+    elif spk_canonical in ("F3", "SHAONV", "MIA", "ANNA"):
         f0_min, f0_max, ref_hz, pyin_frame_length = 130.0, 520.0, 280.0, c.n_fft
     else:  # F1 and standard female default
         f0_min, f0_max, ref_hz, pyin_frame_length = 100.0, 420.0, 220.0, c.n_fft
