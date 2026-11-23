@@ -1816,3 +1816,74 @@ def test_evaluate_golden_cli_multi_voice_and_overrides(tmp_path, monkeypatch):
     rep_f3_ovr = json.loads((out_f3_ovr / "report.json").read_text(encoding="utf-8"))
     assert rep_f3_ovr["total_sentences"] == 2
     assert all(it["speaker"] == "F3" for it in rep_f3_ovr["items"])
+
+
+def test_verify_training_f3_high_pitch_alignment_audit(tmp_path):
+    import math
+    import sys
+    import types
+    from unittest.mock import patch
+    from tiny_voca_zh.config import Config
+    from tiny_voca_zh.asr import ASRBackend, ASRResult
+
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from scripts.verify_training import cmd_alignment
+
+    cfg = Config()
+    feat_dir = tmp_path / "features"
+    feat_dir.mkdir()
+    ann_dir = tmp_path / "annotations"
+    ann_dir.mkdir()
+
+    frames = 20
+    t = np.arange(frames * cfg.hop, dtype=np.float32) / cfg.sample_rate
+    # 480 Hz tone typical of high F3 (少女音) upper range (>450 Hz)
+    wave = 0.5 * np.sin(2 * math.pi * 480.0 * t).astype(np.float32)
+    pros = np.zeros((frames, 3), dtype=np.float32)
+    pros[:, 0] = math.log(480.0 / cfg.pitch_reference_hz)
+    pros[:, 1] = 1.0
+    pros[:, 2] = -2.0
+
+    torch.save({
+        "wave": torch.from_numpy(wave),
+        "mel": torch.zeros(frames, cfg.n_mels),
+        "prosody": torch.from_numpy(pros),
+    }, feat_dir / "f3_hi.pt")
+
+    ann_row = {
+        "id": "zh_f3_001",
+        "path": "f3_hi.pt",
+        "speaker": "F3",
+        "text": "好",
+        "tokens_text": ["<bos>", "h", "ao", "<eos>"],
+        "durations": [1, 3, 15, 1],
+        "frames": frames,
+    }
+    (ann_dir / "train.jsonl").write_text(json.dumps(ann_row) + "\n", encoding="utf-8")
+    for name in ("validation.jsonl", "test.jsonl", "train.rejected.jsonl", "validation.rejected.jsonl", "test.rejected.jsonl"):
+        (ann_dir / name).write_text("", encoding="utf-8")
+
+    rep_path = tmp_path / "report_f3_align.json"
+    args = types.SimpleNamespace(
+        annotations=ann_dir,
+        features=feat_dir,
+        manifest=None,
+        asr_backend="mock",
+        clause_limit=10,
+        sample_count=0,
+        listen_dir=None,
+        output=rep_path,
+        f0_limit=10,
+        max_f0_error=0.15,
+    )
+    mock_backend = ASRBackend("mock", object(), "mock")
+    with patch("scripts.verify_training.load_asr", return_value=mock_backend), \
+         patch("scripts.verify_training.transcribe_asr", return_value=ASRResult("好", backend="mock")):
+        ret = cmd_alignment(args)
+
+    assert ret == 0
+    res = json.loads(rep_path.read_text(encoding="utf-8"))
+    assert res["metrics"]["f0_error_rates"]["F3"] == 0.0
+    assert res["passed"] is True

@@ -399,7 +399,7 @@ def cmd_alignment(args) -> int:
                         ac = np.correlate(seg, seg, mode="full")
                         mid = len(ac) // 2
                         ac_norm = ac[mid:] / (ac[mid] + 1e-12)
-                        lag_min = int(cfg.sample_rate / 450)
+                        lag_min = int(cfg.sample_rate / 540)
                         lag_max = int(cfg.sample_rate / 50)
                         peak_lag = lag_min + int(np.argmax(ac_norm[lag_min : lag_max + 1]))
                         if ac_norm[peak_lag] > 0.5:
@@ -831,11 +831,11 @@ def cmd_ablation_report(args) -> int:
     cer_ref = {}
     if args.record_cer:
         asr = load_asr(backend=args.asr_backend, device="cpu")
-        ds = AnnotatedDataset(args.clean_val, Config(), acoustic_root=args.clean_features, cache=False)
         ckpt = torch.load(args.clean_dir / f"checkpoint_{s_last:06d}.pt", map_location="cpu", weights_only=True)
         model = TinyVocaZh(Config.from_dict(ckpt["config"]))
         model.load_state_dict(ckpt["model"], strict=True)
         model.eval()
+        ds = AnnotatedDataset(args.clean_val, model.config, acoustic_root=args.clean_features, cache=False)
         for mode in ("B", "C"):
             vals = []
             for idx, rec in enumerate(ds.rows[: min(len(ds.rows), 30)]):
