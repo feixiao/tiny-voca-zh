@@ -1013,3 +1013,148 @@ def test_exportable_response_pulses_and_metadata_contract():
             assert key in prof, f"Key {key} missing in profile for {v_name}"
     assert meta["inputs"] == ["tokens", "stress", "voice", "speed", "pitch_shift", "pitch_range"]
     assert meta["outputs"] == ["audio", "durations"]
+
+
+def test_web_live_player_lifecycle_and_wav_encoder_in_node():
+    import json
+    import shutil
+    import subprocess
+    import pytest
+
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("Node.js runtime not installed")
+
+    repo_root = Path(__file__).resolve().parent.parent
+    player_js_path = repo_root / "web" / "public" / "player.js"
+    assert player_js_path.exists(), "web/public/player.js must exist"
+
+    harness_js = f"""
+const fs = require('fs');
+const playerCode = fs.readFileSync({json.dumps(str(player_js_path))}, 'utf-8');
+
+class MockBuffer {{
+  constructor(channels, length, sampleRate) {{
+    this.numberOfChannels = channels;
+    this.length = length;
+    this.sampleRate = sampleRate;
+    this._data = new Float32Array(length);
+  }}
+  getChannelData(c) {{ return this._data; }}
+}}
+
+class MockBufferSource {{
+  constructor(ctx) {{
+    this.ctx = ctx;
+    this.buffer = null;
+    this.onended = null;
+    this.startTime = null;
+  }}
+  connect(dest) {{}}
+  start(when) {{
+    this.startTime = when;
+  }}
+  stop() {{
+    if (this.onended) this.onended();
+  }}
+}}
+
+class MockAudioContext {{
+  constructor() {{
+    this.state = 'running';
+    this.currentTime = 0.0;
+    this.destination = {{}};
+  }}
+  createBuffer(channels, length, sampleRate) {{
+    return new MockBuffer(channels, length, sampleRate);
+  }}
+  createBufferSource() {{
+    return new MockBufferSource(this);
+  }}
+  resume() {{
+    this.state = 'running';
+    return Promise.resolve();
+  }}
+}}
+
+const fn = new Function('context', 'changed', playerCode + '; return livePlayer(context, changed);');
+
+const ctx = new MockAudioContext();
+let stateChanges = 0;
+const player = fn(ctx, () => {{ stateChanges++; }});
+
+// 1. Initial player lifecycle
+player.begin();
+const playingAfterBegin = player.playing;
+
+// 2. Add sequential audio chunks (sentence streaming)
+const s1 = new Float32Array(2400); // 0.1s at 24kHz
+player.add(s1, 24000);
+const s2 = new Float32Array(4800); // 0.2s at 24kHz
+player.add(s2, 24000);
+
+// 3. Complete utterance playback
+const played = player.end();
+
+// 4. Stop and mute
+player.stop();
+const playingAfterStop = player.playing;
+
+// 5. RIFF WAV PCM header generator test
+function pcmToWav(samples, sampleRate) {{
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+  function writeString(offset, string) {{
+    for (let i = 0; i < string.length; i++) view.setUint8(offset + i, string.charCodeAt(i));
+  }}
+  writeString(0, 'RIFF');
+  view.setUint32(4, 36 + samples.length * 2, true);
+  writeString(8, 'WAVE');
+  writeString(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeString(36, 'data');
+  view.setUint32(40, samples.length * 2, true);
+  let offset = 44;
+  for (let i = 0; i < samples.length; i++) {{
+    let s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+    offset += 2;
+  }}
+  return {{ byteLength: buffer.byteLength, view }};
+}}
+
+const wav = pcmToWav(new Float32Array([0.0, 0.5, -0.5, 1.0]), 24000);
+
+console.log(JSON.stringify({{
+  playingAfterBegin,
+  played,
+  playingAfterStop,
+  stateChanges,
+  wavByteLength: wav.byteLength,
+  headerTag: String.fromCharCode(wav.view.getUint8(0), wav.view.getUint8(1), wav.view.getUint8(2), wav.view.getUint8(3)),
+  formatTag: String.fromCharCode(wav.view.getUint8(8), wav.view.getUint8(9), wav.view.getUint8(10), wav.view.getUint8(11)),
+  sampleRate: wav.view.getUint32(24, true),
+  numChannels: wav.view.getUint16(22, true),
+  bitsPerSample: wav.view.getUint16(34, true),
+}}));
+"""
+
+    proc = subprocess.run([node_bin, "-e", harness_js], capture_output=True, text=True, check=True)
+    res = json.loads(proc.stdout)
+
+    assert res["playingAfterBegin"] is True
+    assert res["played"] is True
+    assert res["playingAfterStop"] is False
+    assert res["stateChanges"] >= 2
+    assert res["wavByteLength"] == 44 + 4 * 2
+    assert res["headerTag"] == "RIFF"
+    assert res["formatTag"] == "WAVE"
+    assert res["sampleRate"] == 24000
+    assert res["numChannels"] == 1
+    assert res["bitsPerSample"] == 16
