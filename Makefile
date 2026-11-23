@@ -29,6 +29,7 @@ TEACHER_RAMP ?= 24000
 TEACHER_FINAL ?= 0.1
 FRAME_BUDGET ?= 4800
 RESUME ?=
+EVAL_ARGS ?=
 # Colors for terminal output
 CYAN := \033[36m
 GREEN := \033[32m
@@ -37,7 +38,8 @@ RED := \033[31m
 RESET := \033[0m
 
 .PHONY: help venv install test test-v check \
-        speak speak-f1 speak-m1 speak-f2 speak-f3 eval-golden \
+        speak speak-f1 speak-m1 speak-f2 speak-f3 design-voices \
+        eval-golden eval-f1 eval-m1 eval-f2 eval-f3 \
         verify-data verify-overfit verify-ablation smoke-test \
         corpus pipeline-16k pipeline-status \
         train train-bg train-status train-mac train-resume _require-verified-snapshot \
@@ -115,12 +117,17 @@ eval-golden: ## 运行标准金标测试集评估 (FunASR Paraformer-zh CER 识�
 		--output-dir "runs/eval_golden" $(EVAL_ARGS)
 	@echo -e "$(GREEN)[SUCCESS] 评估完成，报告保存在 runs/eval_golden/report.json$(RESET)"
 
-eval-f2: ## 运行御姐音 (F2 Vivian) 全量金标集盲测评估
+eval-f1: ## 运行标准女声 (F1 Serena) 全量金标集盲测评估
+	@$(MAKE) eval-golden EVAL_ARGS="--voice F1 --override-voice"
+
+eval-m1: ## 运行标准男声 (M1 Uncle_Fu) 全量金标集盲测评估
+	@$(MAKE) eval-golden EVAL_ARGS="--voice M1 --override-voice"
+
+eval-f2: ## 运行成熟御姐音 (F2 Vivian) 全量金标集盲测评估
 	@$(MAKE) eval-golden EVAL_ARGS="--voice F2 --override-voice"
 
-eval-f3: ## 运行少女音 (F3 Mia) 全量金标集盲测评估
+eval-f3: ## 运行清脆少女音 (F3 Mia) 全量金标集盲测评估
 	@$(MAKE) eval-golden EVAL_ARGS="--voice F3 --override-voice"
-
 ##@ 3. 训练正确性验证门禁 (Verification Gates: G0-G3)
 
 verify-data: ## G0+G1: 冻结快照、无prompt重新筛查、检验数据来源/ASR底线/对齐体检
