@@ -1694,3 +1694,90 @@ def test_verify_training_diverse_picking_and_synthesis_modes():
     assert len(w_c) > 0
     assert np.isfinite(w_c).all()
     assert np.abs(w_c).max() <= 0.99001
+def test_evaluate_golden_cli_multi_voice_and_overrides(tmp_path, monkeypatch):
+    import json
+    import sys
+    from pathlib import Path
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+
+    import scripts.evaluate as eval_module
+    from scripts.evaluate import main
+
+    test_jsonl = tmp_path / "custom_test.jsonl"
+    items = [
+        {"id": "t1", "speaker": "F1", "text": "你好标准女声。"},
+        {"id": "t2", "speaker": "M1", "text": "你好标准男声。"},
+        {"id": "t3", "speaker": "F2", "text": "你好成熟御姐。"},
+        {"id": "t4", "speaker": "F3", "text": "你好清脆少女。"},
+    ]
+    with test_jsonl.open("w", encoding="utf-8") as f:
+        for it in items:
+            f.write(json.dumps(it, ensure_ascii=False) + "\n")
+
+    out_all = tmp_path / "out_all"
+
+    class MockAsrObj:
+        model_name = "mock_evaluate_asr"
+
+    class MockAsrRes:
+        def __init__(self, text):
+            self.text = text
+
+    monkeypatch.setattr(eval_module, "load_asr", lambda backend="auto", device="cpu": MockAsrObj())
+    monkeypatch.setattr(
+        eval_module,
+        "transcribe_asr",
+        lambda asr, wave, sample_rate=24000: MockAsrRes("你好")
+    )
+
+    # 1. Run all 4 speakers
+    monkeypatch.setattr(sys, "argv", [
+        "evaluate.py",
+        "--test-set", str(test_jsonl),
+        "--output-dir", str(out_all),
+        "--device", "cpu",
+    ])
+    main()
+
+    rep_all_path = out_all / "report.json"
+    assert rep_all_path.exists()
+    rep_all = json.loads(rep_all_path.read_text(encoding="utf-8"))
+    assert rep_all["total_sentences"] == 4
+    assert set(rep_all["mean_cer_by_speaker"].keys()) == {"F1", "M1", "F2", "F3"}
+    for it in rep_all["items"]:
+        wav = out_all / it["wav_path"]
+        assert wav.exists() and wav.stat().st_size > 44
+
+    # 2. Run with --voice F2 filter
+    out_f2 = tmp_path / "out_f2"
+    monkeypatch.setattr(sys, "argv", [
+        "evaluate.py",
+        "--test-set", str(test_jsonl),
+        "--output-dir", str(out_f2),
+        "--voice", "F2",
+        "--no-asr",
+    ])
+    main()
+
+    rep_f2 = json.loads((out_f2 / "report.json").read_text(encoding="utf-8"))
+    assert rep_f2["total_sentences"] == 1
+    assert rep_f2["items"][0]["speaker"] == "F2"
+
+    # 3. Run with --voice F3 --override-voice
+    out_f3_ovr = tmp_path / "out_f3_ovr"
+    monkeypatch.setattr(sys, "argv", [
+        "evaluate.py",
+        "--test-set", str(test_jsonl),
+        "--output-dir", str(out_f3_ovr),
+        "--voice", "F3",
+        "--override-voice",
+        "--limit", "2",
+        "--no-asr",
+    ])
+    main()
+
+    rep_f3_ovr = json.loads((out_f3_ovr / "report.json").read_text(encoding="utf-8"))
+    assert rep_f3_ovr["total_sentences"] == 2
+    assert all(it["speaker"] == "F3" for it in rep_f3_ovr["items"])
