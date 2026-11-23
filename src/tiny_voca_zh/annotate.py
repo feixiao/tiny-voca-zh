@@ -92,6 +92,37 @@ def main():
         asr = load_asr(backend="paraformer", device=align_dev)
     except Exception as e:
         print(f"[WARNING] ASR not available for alignment ({e}), using energy/fallback weighting.")
+    cached_ann = {}
+    cached_rejected = {}
+    current_fp = frontend_fingerprint()
+    for sp in target_splits:
+        acc_path = args.output / f"{sp}.jsonl"
+        rej_path = args.output / f"{sp}.rejected.jsonl"
+        if acc_path.exists():
+            with acc_path.open("r", encoding="utf-8") as f:
+                for line in f:
+                    if not line.strip():
+                        continue
+                    try:
+                        item = json.loads(line)
+                        if item.get("frontend") == current_fp:
+                            cached_ann[item["id"]] = (sp, item)
+                    except Exception:
+                        pass
+        if rej_path.exists():
+            with rej_path.open("r", encoding="utf-8") as f:
+                for line in f:
+                    if not line.strip():
+                        continue
+                    try:
+                        item = json.loads(line)
+                        if item.get("frontend") == current_fp:
+                            cached_rejected[item["id"]] = (sp, item)
+                    except Exception:
+                        pass
+    if cached_ann or cached_rejected:
+        print(f"[INFO] Reusing {len(cached_ann)} existing annotations ({len(cached_rejected)} rejected) with matching fingerprints.")
+
     counts = {sp: {"accepted": 0, "rejected": 0} for sp in target_splits}
     streams = {
         sp: (
@@ -117,6 +148,18 @@ def main():
             if split_val not in streams:
                 continue
             stream, rej_stream = streams[split_val]
+            if uid in cached_ann:
+                cached_sp, record = cached_ann[uid]
+                if cached_sp == split_val and record.get("acoustic") == row.get("acoustic"):
+                    append(stream, record)
+                    counts[split_val]["accepted"] += 1
+                    continue
+            if uid in cached_rejected:
+                cached_sp, record = cached_rejected[uid]
+                if cached_sp == split_val and record.get("acoustic") == row.get("acoustic"):
+                    append(rej_stream, record)
+                    counts[split_val]["rejected"] += 1
+                    continue
             try:
                 p = phonemize(text)
                 feat_path = args.features / row["path"]

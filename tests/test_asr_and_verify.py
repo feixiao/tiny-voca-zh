@@ -1969,3 +1969,55 @@ def test_generate_audio_qwen_speaker_fallback_and_pipeline_routing(tmp_path):
     assert "features_pilot" in script_content
     assert "annotations_pilot" in script_content
     assert "EXTRA_GEN_ARGS" in script_content
+
+
+def test_prepare_and_annotate_resume_caching(tmp_path, monkeypatch):
+    """Verify prepare.py and annotate.py resume caching avoids redundant computation."""
+    import sys
+    import soundfile as sf
+    from tiny_voca_zh.prepare import main as prepare_main
+    from tiny_voca_zh.annotate import main as annotate_main
+
+    audio_dir = tmp_path / "audio"
+    audio_dir.mkdir()
+    feat_dir = tmp_path / "features"
+    ann_dir = tmp_path / "annotations"
+    trans_file = tmp_path / "transcripts.jsonl"
+
+    t = np.arange(4800, dtype=np.float32) / 24000.0
+    wave = (0.2 * np.sin(2 * np.pi * 220.0 * t)).astype(np.float32)
+    sf.write(str(audio_dir / "u1_F1.wav"), wave, 24000)
+    sf.write(str(audio_dir / "u2_F2.wav"), wave, 24000)
+
+    trans_file.write_text(
+        json.dumps({"id": "u1_F1", "text": "你好世界。", "split": "train"}) + "\n" +
+        json.dumps({"id": "u2_F2", "text": "你好中国。", "split": "validation"}) + "\n",
+        encoding="utf-8"
+    )
+
+    # 1. First run of prepare
+    monkeypatch.setattr(sys, "argv", ["prepare", "--inputs", str(audio_dir), "--output", str(feat_dir)])
+    prepare_main()
+    m1_time = (feat_dir / "feat_000000.pt").stat().st_mtime
+
+    # 2. Second run of prepare - should reuse cached features
+    monkeypatch.setattr(sys, "argv", ["prepare", "--inputs", str(audio_dir), "--output", str(feat_dir)])
+    prepare_main()
+    m2_time = (feat_dir / "feat_000000.pt").stat().st_mtime
+    assert m1_time == m2_time, "Existing feature file should not be rewritten"
+
+    # 3. First run of annotate
+    monkeypatch.setattr(sys, "argv", ["annotate", "--features", str(feat_dir), "--transcripts", str(trans_file), "--output", str(ann_dir), "--split", "all"])
+    annotate_main()
+    tr_lines = (ann_dir / "train.jsonl").read_text(encoding="utf-8").strip().splitlines()
+    assert len(tr_lines) == 1
+
+    # 4. Second run of annotate - should reuse cached annotations
+    monkeypatch.setattr(sys, "argv", ["annotate", "--features", str(feat_dir), "--transcripts", str(trans_file), "--output", str(ann_dir), "--split", "all"])
+    annotate_main()
+    tr_lines_2 = (ann_dir / "train.jsonl").read_text(encoding="utf-8").strip().splitlines()
+    assert len(tr_lines_2) == 1
+    rec1 = json.loads(tr_lines[0])
+    rec2 = json.loads(tr_lines_2[0])
+    assert rec1["id"] == rec2["id"] == "u1_F1"
+    assert rec1["durations"] == rec2["durations"]

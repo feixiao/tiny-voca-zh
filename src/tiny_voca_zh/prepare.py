@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import numpy as np
 import soundfile as sf
@@ -252,20 +253,64 @@ def main():
                     break
             work_items.append((af, af.stem, spk))
 
-    print(f"Found {len(work_items)} audio files to process.")
-    jobs = [(idx, af, clip_id, spk, args.output, cfg) for idx, (af, clip_id, spk) in enumerate(work_items)]
-    max_workers = min(os.cpu_count() or 4, 16)
-    from concurrent.futures import ProcessPoolExecutor
-    print(f"Extracting features across {max_workers} worker processes...")
-    with ProcessPoolExecutor(max_workers=max_workers) as pool:
-        results = []
-        for i, r in enumerate(pool.map(_process_one, jobs, chunksize=16)):
-            results.append(r)
-            if (i + 1) % 2000 == 0 or (i + 1) == len(jobs):
-                print(f"[prepare] {i + 1}/{len(jobs)} ({((i + 1)/len(jobs))*100:.1f}%) features extracted...")
+    cached = {}
+    max_idx = -1
+    if out_manifest.exists():
+        with out_manifest.open("r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                    cid = rec.get("id")
+                    rel_p = rec.get("path")
+                    if (
+                        cid
+                        and rel_p
+                        and (args.output / rel_p).exists()
+                        and rec.get("acoustic") == cfg.acoustic_fingerprint
+                    ):
+                        cached[cid] = rec
+                        m = re.match(r"feat_(\d+)\.pt", rel_p)
+                        if m:
+                            max_idx = max(max_idx, int(m.group(1)))
+                except Exception:
+                    pass
+
+    pending_items = []
+    cached_count = 0
+    for item in work_items:
+        cid = item[1]
+        if cid in cached:
+            cached_count += 1
+        else:
+            pending_items.append(item)
+
+    if cached_count > 0:
+        print(f"Reusing {cached_count}/{len(work_items)} existing features (matching acoustic fingerprint).")
+
+    new_results = {}
+    if pending_items:
+        print(f"Extracting features for {len(pending_items)} new audio files...")
+        jobs = [
+            (max_idx + 1 + i, af, clip_id, spk, args.output, cfg)
+            for i, (af, clip_id, spk) in enumerate(pending_items)
+        ]
+        max_workers = min(os.cpu_count() or 4, 16)
+        from concurrent.futures import ProcessPoolExecutor
+        print(f"Extracting features across {max_workers} worker processes...")
+        with ProcessPoolExecutor(max_workers=max_workers) as pool:
+            for i, r in enumerate(pool.map(_process_one, jobs, chunksize=16)):
+                if r is not None:
+                    new_results[r["id"]] = r
+                if (i + 1) % 2000 == 0 or (i + 1) == len(jobs):
+                    print(f"[prepare] {i + 1}/{len(jobs)} ({((i + 1)/len(jobs))*100:.1f}%) features extracted...")
+
     written = 0
     with out_manifest.open("w", encoding="utf-8") as stream:
-        for r in results:
+        for af, clip_id, spk in work_items:
+            r = cached.get(clip_id) or new_results.get(clip_id)
             if r is not None:
                 append(stream, r)
                 written += 1
