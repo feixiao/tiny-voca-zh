@@ -24,6 +24,7 @@ BATCH = 16
 
 
 from tiny_voca_zh.asr import compute_cer as character_error_rate, load_asr, transcribe_asr
+from tiny_voca_zh.infer import canonical_speaker
 
 def _screen_single_clip(job, raw_wave, rate, asr, cer_threshold):
     clip_id = job["id"]
@@ -115,7 +116,7 @@ def main():
     if args.limit:
         rows = rows[:args.limit]
 
-    voices = tuple(v.strip().upper() for v in args.voices.split(",") if v.strip())
+    voices = tuple(dict.fromkeys(canonical_speaker(v) for v in args.voices.split(",") if v.strip()))
     jobs = [{"id": f"{row['id']}_{v}", "voice": v, "row": row} for row in rows for v in voices]
 
     print(f"Total jobs to process: {len(jobs)} ({len(rows)} texts x {len(voices)} voices)")
@@ -171,18 +172,18 @@ def main():
         print(f"[INFO] Unified ASR unavailable for screening ({e}), will skip ASR thresholding.")
     accepted_count = 0
     batch_size = args.batch_size
+    from tiny_voca_zh.tn import normalize_numbers
+    import zhconv
+    speaker_map = {
+        "F1": args.speaker_f1,
+        "M1": args.speaker_m1,
+        "F2": args.speaker_f2,
+        "F3": args.speaker_f3,
+    }
     with manifest_path.open("a", encoding="utf-8") as manifest_file:
         for b_idx in range(0, len(pending_jobs), batch_size):
             batch = pending_jobs[b_idx : b_idx + batch_size]
-            from tiny_voca_zh.tn import normalize_numbers
-            import zhconv
             batch_texts = [normalize_numbers(zhconv.convert(j["row"]["text"], "zh-cn")) for j in batch]
-            speaker_map = {
-                "F1": args.speaker_f1,
-                "M1": args.speaker_m1,
-                "F2": args.speaker_f2,
-                "F3": args.speaker_f3,
-            }
             batch_speakers = [speaker_map.get(j["voice"], args.speaker_f1) for j in batch]
 
             try:

@@ -164,14 +164,13 @@ def canonical_speaker(speaker: str, default: str = "F1") -> str:
     return VOICE_ALIASES.get(raw, raw)
 
 def resolve_voice_profile(voice: str) -> dict:
-    v = voice.strip().upper()
-    if v in RESERVED_VOICES:
+    canonical = canonical_speaker(voice, default="")
+    if canonical in RESERVED_VOICES:
         raise ValueError(
             f"Voice {voice!r} is not yet available in tiny-voca-zh. "
             f"Supported voices: {list(AVAILABLE_VOICES)} (F1: Female, M1: Male, F2: 御姐, F3: 少女)."
         )
-    canonical = VOICE_ALIASES.get(v)
-    if not canonical or canonical not in VOICE_PROFILES:
+    if canonical not in VOICE_PROFILES:
         raise ValueError(
             f"Unknown voice {voice!r}. Supported voices: {list(AVAILABLE_VOICES)} (F1: Female, M1: Male, F2: 御姐, F3: 少女)."
         )

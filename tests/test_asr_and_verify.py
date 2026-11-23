@@ -762,6 +762,55 @@ def test_generate_audio_qwen_sqlite_persistence_and_job_skipping(tmp_path):
     row = cur.fetchone()
     assert row[0] == "accepted" and row[1] == 1
     assert manifest_path.exists()
+
+
+def test_generate_audio_qwen_cli_voice_aliases(tmp_path, monkeypatch):
+    import sys
+    import types
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    import scripts.generate_audio_qwen as gen_module
+    from tiny_voca_zh.asr import ASRBackend, ASRResult
+
+    scripts_file = tmp_path / "scripts.jsonl"
+    scripts_file.write_text(json.dumps({"id": "zh_001", "text": "你好，测试。", "split": "train"}) + "\n", encoding="utf-8")
+    out_root = tmp_path / "out_qwen"
+    recorded_calls = []
+
+    class DummyQwenModel:
+        @classmethod
+        def from_pretrained(cls, *args, **kwargs):
+            return cls()
+
+        def generate_custom_voice(self, text, speaker, language):
+            recorded_calls.append((list(text), list(speaker), language))
+            t = np.linspace(0, 1.0, 24000, endpoint=False, dtype=np.float32)
+            waves = [0.5 * np.sin(2 * np.pi * 220.0 * t) for _ in text]
+            return waves, 24000
+
+    monkeypatch.setitem(sys.modules, "qwen_tts", types.SimpleNamespace(Qwen3TTSModel=DummyQwenModel))
+    monkeypatch.setattr(gen_module, "load_asr", lambda **kw: ASRBackend("mock", object(), "mock"))
+    monkeypatch.setattr(gen_module, "transcribe_asr", lambda asr, w, sample_rate=24000: ASRResult("你好测试", backend="mock"))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "generate_audio_qwen.py",
+            "--scripts", str(scripts_file),
+            "--root", str(out_root),
+            "--voices", "御姐,少女",
+            "--device", "cpu",
+            "--asr-workers", "1",
+        ],
+    )
+    gen_module.main()
+
+    assert recorded_calls == [(["你好，测试。", "你好，测试。"], ["vivian", "mia"], "chinese")]
+    manifest_rows = [json.loads(l) for l in (out_root / "manifest.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert [(r["id"], r["speaker"]) for r in manifest_rows] == [("zh_001_F2", "F2"), ("zh_001_F3", "F3")]
+    assert (out_root / "audio" / "zh_001_F2.wav").exists()
+    assert (out_root / "audio" / "zh_001_F3.wav").exists()
 def test_eval_ckpt_by_speaker_four_personas(tmp_path):
     from tiny_voca_zh.model import TinyVocaZh
     from tiny_voca_zh.text import phonemize
