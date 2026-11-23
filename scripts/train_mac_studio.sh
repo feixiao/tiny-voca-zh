@@ -120,64 +120,46 @@ fi
 # Stage 2: Qwen-TTS Teacher Generation & Quality Screening
 # ------------------------------------------------------------------------------
 MANIFEST_FILE="$DATASET_DIR/manifest.jsonl"
-if [ ! -f "$MANIFEST_FILE" ]; then
-    echo ""
-    VOICES="${VOICES:-F1,M1,F2,F3}"
-    echo "[Stage 2/5] Synthesizing 24kHz speech ($VOICES) with Qwen-TTS teacher model..."
-    $PYTHON scripts/generate_audio_qwen.py \
-        --scripts "$SCRIPTS_FILE" \
-        --root "$DATASET_DIR" \
-        --batch-size "$BATCH_SIZE" \
-        --device "mps" \
-        --cer-threshold 0.05 \
-        --voices "$VOICES" \
-        --speaker-f1 "serena" \
-        --speaker-m1 "uncle_fu" \
-        --speaker-f2 "vivian" \
-        --speaker-f3 "${SPEAKER_F3:-ono_anna}"
-else
-    echo "[Stage 2/5] Found existing dataset -> $MANIFEST_FILE"
-fi
+echo ""
+echo "[Stage 2/5] Synthesizing 24kHz speech ($VOICES) with Qwen-TTS teacher model..."
+$PYTHON scripts/generate_audio_qwen.py \
+    --scripts "$SCRIPTS_FILE" \
+    --root "$DATASET_DIR" \
+    --batch-size "$BATCH_SIZE" \
+    --device "mps" \
+    --cer-threshold 0.05 \
+    --voices "$VOICES" \
+    --speaker-f1 "${SPEAKER_F1:-serena}" \
+    --speaker-m1 "${SPEAKER_M1:-uncle_fu}" \
+    --speaker-f2 "${SPEAKER_F2:-vivian}" \
+    --speaker-f3 "${SPEAKER_F3:-ono_anna}"
+echo "[Stage 2/5] Dataset verified -> $MANIFEST_FILE"
 
 # ------------------------------------------------------------------------------
 # Stage 3: Acoustic Feature Preparation
 # ------------------------------------------------------------------------------
-FEAT_JSON="$FEATURES_DIR/features.jsonl"
-if [ ! -f "$FEAT_JSON" ]; then
-    echo ""
-    echo "[Stage 3/5] Extracting acoustic features (24kHz 80-Mel, pyin F0, Energy)..."
-    $PYTHON -m tiny_voca_zh.prepare \
-        --inputs "$DATASET_DIR/audio" \
-        --output "$FEATURES_DIR"
-    echo "[Stage 3/5] Feature extraction complete -> $FEATURES_DIR"
-else
-    echo "[Stage 3/5] Found existing acoustic features -> $FEAT_JSON"
-fi
+echo ""
+echo "[Stage 3/5] Extracting acoustic features (24kHz 80-Mel, pyin F0, Energy)..."
+$PYTHON -m tiny_voca_zh.prepare \
+    --inputs "$DATASET_DIR/audio" \
+    --manifest "$MANIFEST_FILE" \
+    --output "$FEATURES_DIR"
+echo "[Stage 3/5] Feature extraction complete -> $FEATURES_DIR"
 
 # ------------------------------------------------------------------------------
 # Stage 4: Mandarin G2P & Duration Forced Alignment Annotation
 # ------------------------------------------------------------------------------
 TRAIN_JSONL="$ANNOTATIONS_DIR/train.jsonl"
 VAL_JSONL="$ANNOTATIONS_DIR/validation.jsonl"
-if [ ! -f "$TRAIN_JSONL" ]; then
-    echo ""
-    echo "[Stage 4/5] Aligning Chinese phonemes and frame durations..."
-    $PYTHON -m tiny_voca_zh.annotate \
-        --features "$FEATURES_DIR" \
-        --transcripts "$MANIFEST_FILE" \
-        --output "$ANNOTATIONS_DIR" \
-        --split train \
-        --strict-qc
-    $PYTHON -m tiny_voca_zh.annotate \
-        --features "$FEATURES_DIR" \
-        --transcripts "$MANIFEST_FILE" \
-        --output "$ANNOTATIONS_DIR" \
-        --split validation \
-        --strict-qc
-    echo "[Stage 4/5] Annotation complete -> $TRAIN_JSONL (and $VAL_JSONL)"
-else
-    echo "[Stage 4/5] Found existing annotations -> $TRAIN_JSONL"
-fi
+echo ""
+echo "[Stage 4/5] Aligning Chinese phonemes and frame durations (strict QC)..."
+$PYTHON -m tiny_voca_zh.annotate \
+    --features "$FEATURES_DIR" \
+    --transcripts "$MANIFEST_FILE" \
+    --output "$ANNOTATIONS_DIR" \
+    --split all \
+    --strict-qc
+echo "[Stage 4/5] Annotation complete -> $TRAIN_JSONL (and $VAL_JSONL)"
 
 # ------------------------------------------------------------------------------
 # Stage 5: Two-Phase Adversarial GAN Training on Apple Silicon MPS
