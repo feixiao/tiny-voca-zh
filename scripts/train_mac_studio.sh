@@ -134,7 +134,7 @@ if [ ! -f "$MANIFEST_FILE" ]; then
         --speaker-f1 "serena" \
         --speaker-m1 "uncle_fu" \
         --speaker-f2 "vivian" \
-        --speaker-f3 "mia"
+        --speaker-f3 "${SPEAKER_F3:-ono_anna}"
 else
     echo "[Stage 2/5] Found existing dataset -> $MANIFEST_FILE"
 fi

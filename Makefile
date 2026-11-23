@@ -17,7 +17,9 @@ SNAP ?= data/snapshots/baseline
 AUDIO_ROOT ?= data/qwen_synthetic_dataset
 RUN_DIR ?= runs/$(notdir $(SNAP))
 CHECKPOINT ?= $(shell if [ -f $(RUN_DIR)/checkpoint_latest.pt ]; then echo $(RUN_DIR)/checkpoint_latest.pt; elif [ -f weights/tiny-voca-zh.pt ]; then echo weights/tiny-voca-zh.pt; else echo ""; fi)
+VOICES ?= F1,M1,F2,F3
 VOICE ?= F1
+LIMIT ?=
 TEXT ?= 你好！欢迎使用汉语超轻量级语音合成系统。
 OUTPUT ?= output.wav
 DEVICE ?= $(shell [ "$$(uname -s)" = "Darwin" ] && echo mps || echo cpu)
@@ -269,9 +271,9 @@ corpus: ## 构建 16,000 句标准汉语文料
 		--count 16000
 	@echo -e "$(GREEN)[SUCCESS] 文料构建完成 -> data/corpus_zh_16k.jsonl$(RESET)"
 
-pipeline-16k: ## 后台启动全量 16k 教师合成与质检流水线
-	@echo -e "$(CYAN)[PIPELINE] 后台启动 16k 数据全流程流水线...$(RESET)"
-	@nohup ./scripts/run_16k_pipeline.sh > data/pipeline_16k.log 2>&1 & echo "$$!" > data/pipeline_16k.pid
+pipeline-16k: ## 后台启动全量 16k 教师合成与质检流水线 (参数: VOICES=F1,M1,F2,F3 LIMIT=...)
+	@echo -e "$(CYAN)[PIPELINE] 后台启动 16k 数据全流程流水线 (VOICES=$(VOICES)$(if $(LIMIT), LIMIT=$(LIMIT),))...$(RESET)"
+	@nohup env VOICES="$(VOICES)" LIMIT="$(LIMIT)" ./scripts/run_16k_pipeline.sh > data/pipeline_16k.log 2>&1 & echo "$$!" > data/pipeline_16k.pid
 	@echo -e "$(GREEN)[SUCCESS] 流水线已在后台启动 (PID: $$(cat data/pipeline_16k.pid))$(RESET)"
 	@echo "实时日志查看: tail -f data/pipeline_16k.log"
 

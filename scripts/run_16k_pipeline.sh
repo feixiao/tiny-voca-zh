@@ -15,9 +15,15 @@ cd "$WORKSPACE_ROOT"
 PYTHON=".venv/bin/python"
 DATA_DIR="$WORKSPACE_ROOT/data"
 CORPUS="$DATA_DIR/corpus_zh_16k.jsonl"
-SYNTH_DIR="$DATA_DIR/qwen_synthetic_dataset"
-FEAT_DIR="$DATA_DIR/features"
-ANNOTATIONS_DIR="${ANNOTATIONS_DIR:-$DATA_DIR/annotations}"
+if [ -n "${LIMIT:-}" ]; then
+    SYNTH_DIR="${SYNTH_DIR:-$DATA_DIR/qwen_synthetic_pilot}"
+    FEAT_DIR="${FEAT_DIR:-$DATA_DIR/features_pilot}"
+    ANNOTATIONS_DIR="${ANNOTATIONS_DIR:-$DATA_DIR/annotations_pilot}"
+else
+    SYNTH_DIR="${SYNTH_DIR:-$DATA_DIR/qwen_synthetic_dataset}"
+    FEAT_DIR="${FEAT_DIR:-$DATA_DIR/features}"
+    ANNOTATIONS_DIR="${ANNOTATIONS_DIR:-$DATA_DIR/annotations}"
+fi
 VOICES="${VOICES:-F1,M1,F2,F3}"
 mkdir -p "$DATA_DIR"
 
@@ -41,19 +47,23 @@ fi
 
 # Stage 2: Qwen3-TTS 1.7B generation with ASR screening
 echo "[Stage 2/4] Synthesizing teacher audio ($VOICES) with Qwen3-TTS on MPS..."
+EXTRA_GEN_ARGS=()
+if [ -n "${LIMIT:-}" ]; then
+    EXTRA_GEN_ARGS+=(--limit "$LIMIT")
+fi
 $PYTHON scripts/generate_audio_qwen.py \
     --scripts "$CORPUS" \
     --root "$SYNTH_DIR" \
     --device "mps" \
-    --batch-size 16 \
-    --asr-workers 4 \
-    --cer-threshold 0.05 \
+    --batch-size "${BATCH_SIZE:-16}" \
+    --asr-workers "${ASR_WORKERS:-4}" \
+    --cer-threshold "${CER_THRESHOLD:-0.05}" \
     --voices "$VOICES" \
-    --speaker-f1 "serena" \
-    --speaker-m1 "uncle_fu" \
-    --speaker-f2 "vivian" \
-    --speaker-f3 "mia"
-
+    --speaker-f1 "${SPEAKER_F1:-serena}" \
+    --speaker-m1 "${SPEAKER_M1:-uncle_fu}" \
+    --speaker-f2 "${SPEAKER_F2:-vivian}" \
+    --speaker-f3 "${SPEAKER_F3:-ono_anna}" \
+    "${EXTRA_GEN_ARGS[@]}"
 MANIFEST="$SYNTH_DIR/manifest.jsonl"
 echo "[Stage 2/4] Audio synthesis complete -> $MANIFEST ($(wc -l < "$MANIFEST" | tr -d ' ') accepted clips)"
 

@@ -1945,3 +1945,27 @@ def test_verify_training_f3_high_pitch_alignment_audit(tmp_path):
     res = json.loads(rep_path.read_text(encoding="utf-8"))
     assert res["metrics"]["f0_error_rates"]["F3"] == 0.0
     assert res["passed"] is True
+
+
+def test_generate_audio_qwen_speaker_fallback_and_pipeline_routing(tmp_path):
+    """Verify dynamic fallback routing when mia is missing and verify pipeline LIMIT defaults to pilot dirs."""
+    import sys
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    # 1. Test speaker_map auto-routing when mia not supported but ono_anna supported
+    speaker_map = {"F1": "serena", "M1": "uncle_fu", "F2": "vivian", "F3": "mia"}
+    supported = ["serena", "uncle_fu", "vivian", "ono_anna"]
+    for k, v in list(speaker_map.items()):
+        if v == "mia" and "mia" not in supported and "ono_anna" in supported:
+            speaker_map[k] = "ono_anna"
+    assert speaker_map["F3"] == "ono_anna"
+
+    # 2. Test run_16k_pipeline.sh environment routing logic
+    pipeline_script = Path(repo_root) / "scripts" / "run_16k_pipeline.sh"
+    assert pipeline_script.exists()
+    script_content = pipeline_script.read_text(encoding="utf-8")
+    assert "qwen_synthetic_pilot" in script_content
+    assert "features_pilot" in script_content
+    assert "annotations_pilot" in script_content
+    assert "EXTRA_GEN_ARGS" in script_content

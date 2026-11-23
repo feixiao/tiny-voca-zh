@@ -180,6 +180,12 @@ def main():
         "F2": args.speaker_f2,
         "F3": args.speaker_f3,
     }
+    supported = model.get_supported_speakers() if hasattr(model, "get_supported_speakers") else None
+    if supported:
+        for k, v in list(speaker_map.items()):
+            if v == "mia" and "mia" not in supported and "ono_anna" in supported:
+                print(f"[INFO] Model lacks 'mia', auto-routing {k} to young-girl speaker 'ono_anna'")
+                speaker_map[k] = "ono_anna"
     with manifest_path.open("a", encoding="utf-8") as manifest_file:
         for b_idx in range(0, len(pending_jobs), batch_size):
             batch = pending_jobs[b_idx : b_idx + batch_size]
