@@ -8,6 +8,12 @@ from torch.nn.utils.rnn import pad_sequence
 
 from .config import Config
 from .text import FINAL_IDS, PHONE_IDS, frontend_fingerprint
+from .infer import VOICE_ALIASES
+
+
+def _canonical_speaker(speaker: str) -> str:
+    raw = str(speaker).strip().upper()
+    return VOICE_ALIASES.get(raw, raw) if raw else "F1"
 
 
 def continuous_pitch(pitch, voiced, default=0.0, window=5, tolerance=0.45):
@@ -52,7 +58,7 @@ class AnnotatedDataset:
             raise ValueError("empty dataset manifest")
 
         self.lengths = [r["frames"] for r in self.rows]
-        self.speakers = [r.get("speaker", "F1") for r in self.rows]
+        self.speakers = [_canonical_speaker(r.get("speaker", "F1")) for r in self.rows]
         self._cache = {} if cache else None
         self.voiced_vowels = voiced_vowels
 
@@ -78,7 +84,7 @@ class AnnotatedDataset:
             )
             voiced = torch.maximum(voiced, vowel.to(voiced.dtype))
 
-        spk = row.get("speaker", "F1")
+        spk = self.speakers[index]
         speaker_idx = c.speakers.index(spk) if spk in c.speakers else 0
 
         # Discrete tone / stress values strictly within [0, c.num_stress - 1]

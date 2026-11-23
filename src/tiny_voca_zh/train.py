@@ -245,7 +245,11 @@ def main():
 
     # Datasets
     train_dataset = AnnotatedDataset(args.train, cfg)
-    print(f"Loaded training dataset: {len(train_dataset)} utterances")
+    extra_speakers = [s for s in dict.fromkeys(train_dataset.speakers) if s not in cfg.speakers]
+    if extra_speakers:
+        cfg = Config(speakers=tuple([*cfg.speakers, *extra_speakers]))
+        train_dataset.config = cfg
+    print(f"Loaded training dataset: {len(train_dataset)} utterances (speakers={cfg.speakers})")
     sampler = BucketSampler(
         train_dataset.lengths,
         frame_budget=args.frame_budget,

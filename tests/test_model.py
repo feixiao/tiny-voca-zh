@@ -1165,6 +1165,7 @@ def test_train_cli_main(tmp_path, monkeypatch):
 
     # 3. Model checkpoint loads and synthesizes
     loaded_model = load_model(run_out / "checkpoint_000001.pt", device="cpu", check_frontend=False)
+    assert "F3" in loaded_model.config.speakers
     wave_out, _, _ = speak(loaded_model, "训练产出物推理测试。", voice="F2")
     assert len(wave_out) > 0 and torch.isfinite(wave_out).all()
 

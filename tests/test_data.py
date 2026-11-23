@@ -347,6 +347,15 @@ def test_annotated_dataset_multi_speaker(tmp_path):
     assert dataset_default[1]["speaker"] == 1  # M1
     assert dataset_default[2]["speaker"] == 2  # F2
     assert dataset_default[3]["speaker"] == 0  # F3 fallback to slot 0
+
+    # Alias normalization in AnnotatedDataset (御姐 -> F2, 少女 -> F3)
+    alias_manifest = tmp_path / "train_alias.jsonl"
+    alias_rows = [dict(rows[0], speaker="御姐"), dict(rows[1], speaker="少女")]
+    alias_manifest.write_text("\n".join(json.dumps(r) for r in alias_rows) + "\n", encoding="utf-8")
+    dataset_alias = AnnotatedDataset(alias_manifest, cfg_custom, acoustic_root=tmp_path)
+    assert dataset_alias.speakers == ["F2", "F3"]
+    assert dataset_alias[0]["speaker"] == 2
+    assert dataset_alias[1]["speaker"] == 3
 def test_journal_and_atomic_file_operations(tmp_path):
     import hashlib
     import pytest
