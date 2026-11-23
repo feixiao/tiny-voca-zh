@@ -243,20 +243,24 @@ class SourceFilter(nn.Module):
             sub = self._subframes(frames, lengths, self.harmonic_steps)
             here = sub // self.harmonic_steps
             following = ((sub + 1) // self.harmonic_steps).clamp_max(frames - 1) if single_full else torch.minimum((sub + 1) // self.harmonic_steps, last)
-            causal = 0.5 * (self._take(h[..., :c.cep_causal], here) + self._take(h[..., :c.cep_causal], following)) * self.causal_lifter
-            anti = 0.5 * (self._take(h[..., c.cep_causal:split], here) + self._take(h[..., c.cep_causal:split], following)) * self.anti_lifter
-            causal = torch.cat((causal[..., :1] + h[..., split:].flatten(1).gather(1, sub)[..., None], causal[..., 1:]), dim=-1)
+            hl = torch.cat((h[..., :c.cep_causal] * self.causal_lifter, h[..., c.cep_causal:split] * self.anti_lifter), dim=-1)
+            cep = 0.5 * (self._take(hl, here) + self._take(hl, following))
+            h_gain = h[..., split:].flatten(1).gather(1, sub)[..., None]
             if timbre_tilt != 0.0:
-                causal[..., 1] = causal[..., 1] + timbre_tilt
-            harmonic_response = cepstrum_response(causal, anti, c.synth_fft)
+                causal = torch.cat((cep[..., :1] + h_gain, cep[..., 1:2] + timbre_tilt, cep[..., 2:c.cep_causal]), dim=-1)
+            else:
+                causal = torch.cat((cep[..., :1] + h_gain, cep[..., 1:c.cep_causal]), dim=-1)
+            harmonic_response = cepstrum_response(causal, cep[..., c.cep_causal:], c.synth_fft)
 
             # Noise branch
             n = self.noise(hidden)
             sub = self._subframes(frames, lengths, self.noise_steps)
-            shape = self._take(n[..., :c.noise_cep], sub // self.noise_steps) * self.noise_lifter
-            shape = torch.cat((shape[..., :1] + n[..., c.noise_cep:].flatten(1).gather(1, sub)[..., None], shape[..., 1:]), dim=-1)
+            shape = self._take(n[..., :c.noise_cep] * self.noise_lifter, sub // self.noise_steps)
+            n_gain = n[..., c.noise_cep:].flatten(1).gather(1, sub)[..., None]
             if timbre_tilt != 0.0:
-                shape[..., 1] = shape[..., 1] + 0.5 * timbre_tilt
+                shape = torch.cat((shape[..., :1] + n_gain, shape[..., 1:2] + 0.5 * timbre_tilt, shape[..., 2:]), dim=-1)
+            else:
+                shape = torch.cat((shape[..., :1] + n_gain, shape[..., 1:]), dim=-1)
             noise_response = cepstrum_response(shape, None, c.noise_fft)
 
             if len(lengths) == 1 and f0.shape[1] == frames:
