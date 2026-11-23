@@ -633,3 +633,64 @@ def test_text_normalization_punctuation_brackets_and_collapse_invariants():
     for tok, str_val in zip(p.tokens, p.stress):
         if tok in (",", ".", "?", "!", ";", ":", '"', "'", "(", ")", "—", "…", "<bos>", "<eos>"):
             assert str_val == 0
+
+
+def test_g2p_tone_sandhi_multi_syllable_and_apical_chains():
+    from tiny_voca_zh.g2p import g2p, split_pinyin
+    from tiny_voca_zh.text import phonemize
+
+    # 1. Multi-syllable consecutive 3rd tone sandhi chain
+    # 岂有此理: (3, 3, 3, 3) -> (2, 2, 2, 3)
+    p_idiom = g2p("岂有此理")
+    idiom_tones = [t for _, t in p_idiom]
+    assert idiom_tones == [2, 2, 2, 2, 2, 2, 3, 3]
+    # Check apical vowel in '此' (c + iz)
+    assert p_idiom[4:6] == [("c", 2), ("iz", 2)]
+
+    # 2. Apical vowel chains in retroflex classical phrases
+    p_zhi = g2p("知之为知之")
+    # All instances of '知' and '之' must map to initial 'zh' and apical final 'ir'
+    assert p_zhi[0:2] == [("zh", 1), ("ir", 1)]
+    assert p_zhi[2:4] == [("zh", 1), ("ir", 1)]
+    assert p_zhi[4:6] == [("w", 2), ("ei", 2)]
+    assert p_zhi[6:8] == [("zh", 1), ("ir", 1)]
+    assert p_zhi[8:10] == [("zh", 1), ("ir", 1)]
+
+    # 3. Contextual sandhi: '一' in phrase-final position vs '不' before tone 4
+    # 合二为一: '一' is phrase-final, maintains tone 1
+    p_heyi = g2p("合二为一")
+    assert p_heyi[-2:] == [("y", 1), ("i", 1)]
+
+    # 去不去？: '不' is followed by '去' (tone 4), becomes tone 2
+    p_qubuqu = g2p("去不去？")
+    assert p_qubuqu[2:4] == [("b", 2), ("u", 2)]
+
+    # 要不，: '不' followed by punctuation, maintains tone 4
+    p_yaobu = g2p("要不，")
+    assert p_yaobu[2:4] == [("b", 4), ("u", 4)]
+
+    # 4. Complex compound final split_pinyin coverage
+    compound_cases = [
+        ("jiong1", ("j", "iong", 1)),
+        ("xue2", ("x", "ve", 2)),
+        ("yue4", ("y", "ve", 4)),
+        ("yun2", ("y", "vn", 2)),
+        ("quan2", ("q", "van", 2)),
+        ("chuang1", ("ch", "uang", 1)),
+        ("zhuang1", ("zh", "uang", 1)),
+        ("shuang1", ("sh", "uang", 1)),
+        ("weng1", ("w", "eng", 1)),
+        ("yong3", ("y", "ong", 3)),
+    ]
+    for py, expected in compound_cases:
+        assert split_pinyin(py) == expected, f"split_pinyin mismatch for {py}"
+
+    # 5. End-to-end phonemization invariant check on apical phrase
+    ph = phonemize("知之为知之，不知为不知，是知也。")
+    assert ph.tokens[0] == "<bos>" and ph.tokens[-1] == "<eos>"
+    assert len(ph.tokens) == len(ph.ids) == len(ph.stress) == len(ph.tones)
+    assert ph.stress[0] == 0 and ph.stress[-1] == 0
+    # Commas and period get stress 0
+    for tok, s in zip(ph.tokens, ph.stress):
+        if tok in (",", "."):
+            assert s == 0
