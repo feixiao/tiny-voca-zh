@@ -95,8 +95,8 @@ def normalize_numbers(text: str) -> str:
     """Normalize numeric expressions in text to Chinese characters."""
     # 1. Year: 2026年 -> 二零二六年
     text = re.sub(r'(\d{2,4})年', lambda m: digits_to_chinese(m.group(1)) + "年", text)
-    
-    # 2. Time: 12:30 -> 十二点三十分, 12:00 -> 十二点整
+
+    # 2. Time: 12:30 -> 十二点半, 12:00 -> 十二点整
     def replace_time(m):
         h, mn = int(m.group(1)), int(m.group(2))
         h_str = num_to_chinese_int(h)
@@ -108,34 +108,54 @@ def normalize_numbers(text: str) -> str:
             return f"{h_str}点{num_to_chinese_int(mn)}分"
     text = re.sub(r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', replace_time, text)
 
-    # 3. Currency: ¥100 / $50 / 100元 / 50块
-    text = re.sub(r'[¥￥](\d+(?:\.\d+)?)', lambda m: normalize_decimal_or_int(m.group(1)) + "元", text)
-    text = re.sub(r'\$(\d+(?:\.\d+)?)', lambda m: normalize_decimal_or_int(m.group(1)) + "美元", text)
+    # 3. Temperature: 25℃ / -5℃ / 36.5°C
+    def replace_temp(m):
+        val = m.group(1)
+        if val.startswith("-"):
+            return "零下" + normalize_decimal_or_int(val[1:]) + "摄氏度"
+        return normalize_decimal_or_int(val) + "摄氏度"
+    text = re.sub(r'(-?(?:\d+(?:\.\d+)?|\.\d+))\s*(?:℃|°[Cc])', replace_temp, text)
 
-    # 4. Percentage: 25.5% -> 百分之二十五点五
+    # 4. Currency: ¥100 / $50 / -¥20 / ¥.5
+    def replace_cny(m):
+        prefix = "负" if m.group(1) == "-" else ""
+        return prefix + normalize_decimal_or_int(m.group(2)) + "元"
+    text = re.sub(r'(-?)[¥￥](\d+(?:\.\d+)?|\.\d+)', replace_cny, text)
+
+    def replace_usd(m):
+        prefix = "负" if m.group(1) == "-" else ""
+        return prefix + normalize_decimal_or_int(m.group(2)) + "美元"
+    text = re.sub(r'(-?)\$(\d+(?:\.\d+)?|\.\d+)', replace_usd, text)
+
+    # 5. Percentage: 25.5% -> 百分之二十五点五, -20% -> 负百分之二十, .5% -> 百分之零点五
     def replace_percent(m):
         val = m.group(1)
+        if val.startswith("-"):
+            return "负百分之" + normalize_decimal_or_int(val[1:])
         return "百分之" + normalize_decimal_or_int(val)
-    text = re.sub(r'(\d+(?:\.\d+)?)%', replace_percent, text)
+    text = re.sub(r'(-?(?:\d+(?:\.\d+)?|\.\d+))%', replace_percent, text)
 
-    # 5. Fractions: 1/2 -> 二分之一
+    # 6. Fractions: 1/2 -> 二分之一
     text = re.sub(r'(?<!\d)(\d+)/(\d+)(?!\d)', lambda m: f"{num_to_chinese_int(int(m.group(2)))}分之{num_to_chinese_int(int(m.group(1)))}", text)
 
-    # 6. Decimals: 3.14 -> 三点一四
+    # 7. Decimals: 3.14 -> 三点一四, -3.14 -> 负三点一四, .5 -> 零点五
     def replace_decimal(m):
-        int_part = num_to_chinese_int(int(m.group(1)))
-        dec_part = digits_to_chinese(m.group(2))
-        return f"{int_part}点{dec_part}"
-    text = re.sub(r'(?<!\d)(\d+)\.(\d+)(?!\d)', replace_decimal, text)
+        sign = "负" if m.group(1) == "-" else ""
+        int_part = num_to_chinese_int(int(m.group(2))) if m.group(2) else "零"
+        dec_part = digits_to_chinese(m.group(3))
+        return f"{sign}{int_part}点{dec_part}"
+    text = re.sub(r'(?<![a-zA-Z0-9])(-?)(\d+)?\.(\d+)(?!\d)', replace_decimal, text)
 
-    # 7. Phone / ID / long number strings (>= 7 digits): read one by one
+    # 8. Phone / ID / long number strings (>= 7 digits): read one by one
     text = re.sub(r'(?<!\d)\d{7,}(?!\d)', lambda m: digits_to_chinese(m.group(0)), text)
 
-    # 8. Remaining integers: 123 -> 一百二十三
+    # 9. Negative integers: -5 -> 负五
+    text = re.sub(r'(?<![a-zA-Z0-9])-(0|[1-9]\d*)(?!\d)', lambda m: "负" + num_to_chinese_int(int(m.group(1))), text)
+
+    # 10. Remaining integers: 123 -> 一百二十三
     text = re.sub(r'(?<!\d)\d+(?!\d)', lambda m: num_to_chinese_int(int(m.group(0))), text)
 
     return text
-
 
 def normalize_decimal_or_int(num_str: str) -> str:
     num_str = num_str.strip()

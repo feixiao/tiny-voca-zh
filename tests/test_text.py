@@ -718,3 +718,43 @@ def test_normalize_decimal_or_int_robustness():
     assert normalize_decimal_or_int("-42") == "负四十二"
     assert normalize_decimal_or_int("0.05") == "零点零五"
     assert normalize_decimal_or_int("-0.05") == "负零点零五"
+def test_normalize_numbers_temperature_negative_and_decimal_enhancements():
+    from tiny_voca_zh.tn import normalize_numbers, normalize_text
+    from tiny_voca_zh.text import phonemize
+
+    # 1. Temperature expressions (Celsius ℃ and °C, including sub-zero)
+    assert normalize_numbers("今天气温25℃") == "今天气温二十五摄氏度"
+    assert normalize_numbers("夜间最低-5°C") == "夜间最低零下五摄氏度"
+    assert normalize_numbers("极寒-38.5℃") == "极寒零下三十八点五摄氏度"
+    assert normalize_numbers("体温36.5°c") == "体温三十六点五摄氏度"
+    assert normalize_numbers("冰点0℃") == "冰点零摄氏度"
+
+    # 2. Currency with negative sign or omitted zero integer part
+    assert normalize_numbers("亏损-¥50") == "亏损负五十元"
+    assert normalize_numbers("微额¥.5") == "微额零点五元"
+    assert normalize_numbers("净亏-$20") == "净亏负二十美元"
+    assert normalize_numbers("优惠$.99") == "优惠零点九九美元"
+
+    # 3. Percentages with negative sign or leading dot
+    assert normalize_numbers("回撤-20%") == "回撤负百分之二十"
+    assert normalize_numbers("小幅增长.5%") == "小幅增长百分之零点五"
+    assert normalize_numbers("下调-.5%") == "下调负百分之零点五"
+    assert normalize_numbers("基准-0.25%") == "基准负百分之零点二五"
+
+    # 4. Decimal expressions with sign or omitted zero integer
+    assert normalize_numbers("浮点数.5") == "浮点数零点五"
+    assert normalize_numbers("负小数-0.25") == "负小数负零点二五"
+    assert normalize_numbers("负小数-.25") == "负小数负零点二五"
+    assert normalize_numbers("圆周率3.1415") == "圆周率三点一四一五"
+
+    # 5. Negative integers vs subtraction / hyphens
+    assert normalize_numbers("温度-5度") == "温度负五度"
+    assert normalize_numbers("低至-100米") == "低至负一百米"
+    assert normalize_numbers("差值5-3") == "差值五-三"
+
+    # 6. End-to-end normalization and phonemization integration
+    norm_temp = normalize_text("今天最高25℃，夜间降至-5°C，相对湿度80%。")
+    assert "摄氏度" in norm_temp and "零下五摄氏度" in norm_temp and "百分之八十" in norm_temp
+    ph = phonemize(norm_temp)
+    assert len(ph.tokens) > 10
+    assert ph.tokens[0] == "<bos>" and ph.tokens[-1] == "<eos>"
