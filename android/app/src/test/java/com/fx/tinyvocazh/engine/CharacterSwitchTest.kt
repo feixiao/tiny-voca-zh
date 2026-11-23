@@ -312,4 +312,28 @@ class CharacterSwitchTest {
         assertEquals(1, TtsEngine.resolveVoice("M1").voiceIdx)
         assertEquals(1, TtsEngine.resolveVoice("M2").voiceIdx)
     }
+
+    @Test
+    fun limitPeakProtectionAndScalingInvariants() {
+        // 1. Empty buffer returns empty without error
+        val empty = FloatArray(0)
+        TtsEngine.limitPeak(empty)
+        assertEquals(0, empty.size)
+
+        // 2. Normal non-clipping signal below peak is untouched
+        val normal = floatArrayOf(-0.5f, 0.0f, 0.8f, -0.7f)
+        val copy = normal.clone()
+        TtsEngine.limitPeak(normal, peak = 0.99f)
+        for (i in normal.indices) {
+            assertEquals(copy[i], normal[i], 1e-6f)
+        }
+
+        // 3. Clipping signal scaled down precisely to peak (0.99f)
+        val loud = floatArrayOf(-1.5f, 0.5f, 2.0f, -0.8f) // max is 2.0
+        TtsEngine.limitPeak(loud, peak = 0.99f)
+        val maxVal = loud.fold(0f) { acc, v -> maxOf(acc, kotlin.math.abs(v)) }
+        assertEquals(0.99f, maxVal, 1e-6f)
+        assertEquals(2.0f * (0.99f / 2.0f), loud[2], 1e-6f)
+        assertEquals(-1.5f * (0.99f / 2.0f), loud[0], 1e-6f)
+    }
 }

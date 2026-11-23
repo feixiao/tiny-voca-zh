@@ -73,7 +73,8 @@ class TtsEngine(context: Context, private val onProgress: (Float, String) -> Uni
         voiceIdx: Int,
         speed: Float,
         pitchShift: Float,
-        pitchRange: Float
+        pitchRange: Float,
+        peak: Float = PEAK
     ): FloatArray? {
         val p = TextFrontend.phonemize(text, dict, symbolToId)
         if (p.ids.size <= 2) return null
@@ -95,7 +96,7 @@ class TtsEngine(context: Context, private val onProgress: (Float, String) -> Uni
                 val buf = audioTensor.floatBuffer
                 val audio = FloatArray(buf.remaining())
                 buf.get(audio)
-                audio
+                limitPeak(audio, peak)
             } finally {
                 results.close()
             }
@@ -123,6 +124,24 @@ class TtsEngine(context: Context, private val onProgress: (Float, String) -> Uni
     }
 
     companion object {
+        const val PEAK = 0.99f
+
+        /** Scales down waveform when loudest sample exceeds peak to prevent clipping. */
+        fun limitPeak(audio: FloatArray, peak: Float = PEAK): FloatArray {
+            var loudest = 0f
+            for (x in audio) {
+                val a = kotlin.math.abs(x)
+                if (a > loudest) loudest = a
+            }
+            if (loudest > peak && loudest > 0f) {
+                val scale = peak / loudest
+                for (i in audio.indices) {
+                    audio[i] *= scale
+                }
+            }
+            return audio
+        }
+
         /** Resolves voice profile parameters (speaker slot, speed scale, pitch shift & range). */
         fun resolveVoice(voice: String): VoiceConfig {
             return when (voice.trim().uppercase()) {
