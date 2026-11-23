@@ -26,6 +26,8 @@ def main():
     parser.add_argument("--pitch-shift", type=float, default=0.0)
     parser.add_argument("--pitch-range", type=float, default=1.0)
     parser.add_argument("--timbre-tilt", type=float, default=None, help="Spectral tilt override (-1.0 to 1.0)")
+    parser.add_argument("--device", type=str, default="cpu", help="Compute device (cpu, cuda, mps)")
+    parser.add_argument("--peak", type=float, default=0.99, help="Peak limiter threshold (default: 0.99)")
     args = parser.parse_args()
     if args.text_file and args.text_file.exists():
         text = args.text_file.read_text(encoding="utf-8").strip()
@@ -37,17 +39,17 @@ def main():
     cfg = Config()
     ckpt_path = args.checkpoint or DEFAULT_WEIGHTS
     if ckpt_path and ckpt_path.exists():
-        model = load_model(ckpt_path, "cpu", check_frontend=False)
+        model = load_model(ckpt_path, device=args.device, check_frontend=False)
     else:
-        model = TinyVocaZh(cfg).eval()
+        model = TinyVocaZh(cfg).to(args.device).eval()
 
     wave, _ = speak_text(
         model, text, voice=args.voice,
         speed=args.speed, pitch_shift=args.pitch_shift, pitch_range=args.pitch_range,
-        timbre_tilt=args.timbre_tilt
+        timbre_tilt=args.timbre_tilt, peak=args.peak
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    sf.write(str(args.output), wave.numpy(), cfg.sample_rate)
+    sf.write(str(args.output), wave.cpu().numpy(), cfg.sample_rate)
     print(f"Generated {args.output} ({len(wave)/cfg.sample_rate:.2f}s, {cfg.sample_rate}Hz)")
 
 

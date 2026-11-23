@@ -284,6 +284,7 @@ def test_infer_cli_main(tmp_path, monkeypatch):
     w_loaded, _ = sf.read(str(out_device_peak))
     assert np.max(np.abs(w_loaded)) <= 0.9001
 def test_generate_audio_cli(tmp_path, monkeypatch):
+    import soundfile as sf
     import sys
     from pathlib import Path
     repo_root = str(Path(__file__).resolve().parent.parent)
@@ -347,6 +348,20 @@ def test_generate_audio_cli(tmp_path, monkeypatch):
     ])
     gen_main()
     assert out_wav_ckpt.exists() and out_wav_ckpt.stat().st_size > 1000
+    # Test generate_audio.py with device and peak parameters
+    out_wav_peak = tmp_path / "gen_peak.wav"
+    monkeypatch.setattr("sys.argv", [
+        "generate_audio.py",
+        "--text", "测试生成脚本的峰值保护与设备参数。",
+        "--voice", "F3",
+        "--device", "cpu",
+        "--peak", "0.92",
+        "--output", str(out_wav_peak)
+    ])
+    gen_main()
+    assert out_wav_peak.exists() and out_wav_peak.stat().st_size > 1000
+    w_gen_peak, _ = sf.read(str(out_wav_peak))
+    assert np.max(np.abs(w_gen_peak)) <= 0.9201
 def test_evaluate_script_cli(tmp_path, monkeypatch):
     import json
     import sys
