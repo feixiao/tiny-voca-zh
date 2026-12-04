@@ -7,18 +7,20 @@ Follows the tiny-voca teacher generation recipe:
 4. Peak amplitude normalization to 0.95.
 5. Resumable execution with SQLite state tracking.
 """
-
 import argparse
 import concurrent.futures
 import json
 import os
 from pathlib import Path
+import queue
 import sqlite3
+import threading
 import time
 import numpy as np
 import soundfile as sf
 import torch
-
+from tiny_voca_zh.tn import normalize_numbers
+import zhconv
 DEFAULT_MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
 BATCH = 16
 
@@ -98,6 +100,7 @@ def main():
     parser.add_argument("--speaker-f2", type=str, default="vivian", help="Qwen3-TTS speaker for F2 御姐 (default: vivian)")
     parser.add_argument("--speaker-f3", type=str, default="mia", help="Qwen3-TTS speaker for F3 少女 (default: mia)")
     parser.add_argument("--max-attempts", type=int, default=1, help="Max generation attempts per clip (default: 1)")
+    parser.add_argument("--no-sort", action="store_true", help="Do not sort pending jobs by text length")
     args = parser.parse_args()
 
     import logging
@@ -135,13 +138,26 @@ def main():
             if attempts >= args.max_attempts:
                 continue
         pending_jobs.append(job)
+    db.close()
 
     print(f"Pending jobs to generate: {len(pending_jobs)} / {len(jobs)}")
     if not pending_jobs:
-        cur = db.execute("SELECT count(*) FROM clips WHERE status='accepted'")
-        accepted_count = cur.fetchone()[0]
+        with sqlite3.connect(args.root / "state.sqlite") as db_check:
+            cur = db_check.execute("SELECT count(*) FROM clips WHERE status='accepted'")
+            accepted_count = cur.fetchone()[0]
         print(f"Generation complete. Total accepted clips: {accepted_count} -> {manifest_path}")
         return
+
+    # Pre-normalize text and compute character length for bucketing
+    for job in pending_jobs:
+        norm = normalize_numbers(zhconv.convert(job["row"]["text"], "zh-cn"))
+        job["norm_text"] = norm
+        job["norm_len"] = len(norm)
+
+    if not args.no_sort:
+        # Group by text length to eliminate tail latency from autoregressive decoding padding.
+        # Stable sort preserves voice and text sequence within equal-length items.
+        pending_jobs.sort(key=lambda j: j["norm_len"])
 
     # Check backend
     use_qwen = False
@@ -172,8 +188,6 @@ def main():
         print(f"[INFO] Unified ASR unavailable for screening ({e}), will skip ASR thresholding.")
     accepted_count = 0
     batch_size = args.batch_size
-    from tiny_voca_zh.tn import normalize_numbers
-    import zhconv
     speaker_map = {
         "F1": args.speaker_f1,
         "M1": args.speaker_m1,
@@ -186,10 +200,106 @@ def main():
             if v == "mia" and "mia" not in supported and "ono_anna" in supported:
                 print(f"[INFO] Model lacks 'mia', auto-routing {k} to young-girl speaker 'ono_anna'")
                 speaker_map[k] = "ono_anna"
-    with manifest_path.open("a", encoding="utf-8") as manifest_file:
+    screen_queue = queue.Queue(maxsize=2)
+    SENTINEL = object()
+    consumer_error = []
+    stats = {"accepted_count": 0, "processed_count": 0}
+
+    def screening_worker():
+        thread_db = sqlite3.connect(args.root / "state.sqlite")
+        try:
+            with manifest_path.open("a", encoding="utf-8") as manifest_file:
+                while True:
+                    item = screen_queue.get()
+                    if item is SENTINEL:
+                        screen_queue.task_done()
+                        break
+                    batch, waves, rate, b_idx = item
+                    try:
+                        if args.asr_workers > 1 and len(batch) > 1:
+                            with concurrent.futures.ThreadPoolExecutor(max_workers=min(args.asr_workers, len(batch))) as executor:
+                                screened = list(executor.map(
+                                    lambda it: _screen_single_clip(it[0], it[1], rate, asr, args.cer_threshold),
+                                    zip(batch, waves)
+                                ))
+                        else:
+                            screened = [
+                                _screen_single_clip(job, raw_wave, rate, asr, args.cer_threshold)
+                                for job, raw_wave in zip(batch, waves)
+                            ]
+
+                        for it in screened:
+                            clip_id = it["clip_id"]
+                            row = it["row"]
+                            text = it["text"]
+                            voice = it["voice"]
+                            wave = it["wave"]
+                            duration = it["duration"]
+                            peak = it["peak"]
+                            status = it["status"]
+                            reasons = it["reasons"]
+                            cer = it["cer"]
+                            transcript = it["transcript"]
+                            out_audio = audio_dir / f"{clip_id}.wav"
+
+                            if status == "accepted" and peak > 0:
+                                norm_wave = wave * (0.95 / peak)
+                                sf.write(str(out_audio), norm_wave, rate)
+                                stats["accepted_count"] += 1
+
+                                record = {
+                                    "id": clip_id,
+                                    "text": text,
+                                    "speaker": voice,
+                                    "split": row.get("split", "train"),
+                                    "audio": f"audio/{clip_id}.wav",
+                                    "duration": round(duration, 2),
+                                    "cer": cer,
+                                    "teacher_model": args.model,
+                                }
+                                manifest_file.write(json.dumps(record, ensure_ascii=False) + "\n")
+                                manifest_file.flush()
+
+                            cur = thread_db.execute("SELECT attempts FROM clips WHERE id=?", (clip_id,))
+                            prev = cur.fetchone()
+                            cur_attempts = (prev[0] if prev and prev[0] else 0) + 1
+                            thread_db.execute(
+                                "INSERT OR REPLACE INTO clips(id, status, attempts, payload) VALUES(?,?,?,?)",
+                                (clip_id, status, cur_attempts, json.dumps({
+                                    "cer": cer,
+                                    "reasons": reasons,
+                                    "transcript": transcript if asr else None,
+                                    "teacher_model": args.model
+                                }))
+                            )
+                        manifest_file.flush()
+                        os.fsync(manifest_file.fileno())
+                        thread_db.commit()
+                        stats["processed_count"] = min(b_idx + len(batch), len(pending_jobs))
+                        print(
+                            f"[{stats['processed_count']}/{len(pending_jobs)}] Generated batch. "
+                            f"Accepted in this run: {stats['accepted_count']}",
+                            flush=True
+                        )
+                    finally:
+                        screen_queue.task_done()
+        except Exception as e:
+            consumer_error.append(e)
+            raise
+        finally:
+            thread_db.close()
+
+    consumer_thread = threading.Thread(target=screening_worker, daemon=True)
+    consumer_thread.start()
+
+    batch_count = 0
+    try:
         for b_idx in range(0, len(pending_jobs), batch_size):
+            if consumer_error:
+                raise RuntimeError(f"Screening worker failed: {consumer_error[0]}")
+
             batch = pending_jobs[b_idx : b_idx + batch_size]
-            batch_texts = [normalize_numbers(zhconv.convert(j["row"]["text"], "zh-cn")) for j in batch]
+            batch_texts = [j["norm_text"] for j in batch]
             batch_speakers = [speaker_map.get(j["voice"], args.speaker_f1) for j in batch]
 
             try:
@@ -199,71 +309,35 @@ def main():
                     language="chinese"
                 )
             except Exception as e:
-                print(f"[ERROR] Batch generation failed: {e}")
+                print(f"[ERROR] Batch generation failed at index {b_idx}: {e}", flush=True)
                 continue
 
-            if args.asr_workers > 1 and len(batch) > 1:
-                with concurrent.futures.ThreadPoolExecutor(max_workers=min(args.asr_workers, len(batch))) as executor:
-                    screened = list(executor.map(
-                        lambda item: _screen_single_clip(item[0], item[1], rate, asr, args.cer_threshold),
-                        zip(batch, waves)
-                    ))
-            else:
-                screened = [
-                    _screen_single_clip(job, raw_wave, rate, asr, args.cer_threshold)
-                    for job, raw_wave in zip(batch, waves)
-                ]
+            screen_queue.put((batch, waves, rate, b_idx))
+            batch_count += 1
 
-            for item in screened:
-                clip_id = item["clip_id"]
-                row = item["row"]
-                text = item["text"]
-                voice = item["voice"]
-                wave = item["wave"]
-                duration = item["duration"]
-                peak = item["peak"]
-                status = item["status"]
-                reasons = item["reasons"]
-                cer = item["cer"]
-                transcript = item["transcript"]
-                out_audio = audio_dir / f"{clip_id}.wav"
+            # Periodic Metal memory cache flush to prevent unbounded heap and swap thrashing
+            if batch_count % 25 == 0:
+                if torch.backends.mps.is_available():
+                    torch.mps.empty_cache()
+                import gc
+                gc.collect()
 
-                if status == "accepted" and peak > 0:
-                    # Peak normalize to 0.95
-                    norm_wave = wave * (0.95 / peak)
-                    sf.write(str(out_audio), norm_wave, rate)
-                    accepted_count += 1
+        screen_queue.put(SENTINEL)
+        screen_queue.join()
+        consumer_thread.join()
+    except BaseException:
+        screen_queue.put(SENTINEL)
+        consumer_thread.join(timeout=10)
+        raise
 
-                    record = {
-                        "id": clip_id,
-                        "text": text,
-                        "speaker": voice,
-                        "split": row.get("split", "train"),
-                        "audio": f"audio/{clip_id}.wav",
-                        "duration": round(duration, 2),
-                        "cer": cer,
-                        "teacher_model": args.model,
-                    }
-                    manifest_file.write(json.dumps(record, ensure_ascii=False) + "\n")
-                    manifest_file.flush()
+    if consumer_error:
+        raise RuntimeError(f"Screening worker failed: {consumer_error[0]}")
 
-                cur = db.execute("SELECT attempts FROM clips WHERE id=?", (clip_id,))
-                prev = cur.fetchone()
-                cur_attempts = (prev[0] if prev and prev[0] else 0) + 1
-                db.execute(
-                    "INSERT OR REPLACE INTO clips(id, status, attempts, payload) VALUES(?,?,?,?)",
-                    (clip_id, status, cur_attempts, json.dumps({
-                        "cer": cer,
-                        "reasons": reasons,
-                        "transcript": transcript if asr else None,
-                        "teacher_model": args.model
-                    }))
-                )
-            db.commit()
-            done_so_far = min(b_idx + len(batch), len(pending_jobs))
-            print(f"[{done_so_far}/{len(pending_jobs)}] Generated batch. Accepted in this run: {accepted_count}")
-
-    print(f"Generation complete. Total accepted clips: {accepted_count} -> {manifest_path}")
+    accepted_count = stats["accepted_count"]
+    with sqlite3.connect(args.root / "state.sqlite") as db_check:
+        cur = db_check.execute("SELECT count(*) FROM clips WHERE status='accepted'")
+        total_accepted = cur.fetchone()[0]
+    print(f"Generation complete. Total accepted clips in DB: {total_accepted} (accepted this run: {accepted_count}) -> {manifest_path}")
 
 
 if __name__ == "__main__":
