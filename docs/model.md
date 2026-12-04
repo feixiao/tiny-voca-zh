@@ -75,9 +75,16 @@ flowchart LR
 
 ---
 
-## 多发音人人设与声学调优 (Multi-Voice Personas & Acoustic Profiles)
+## 多音色架构与声学解耦 (Multi-Voice & Acoustic Decoupling)
 
-`tiny-voca-zh` 原生支持 4 种鲜明中国语境角色人设，基于物理源-滤波器可微机制实现精准基频匹配与共振峰能量塑形：
+`tiny-voca-zh` 在单一静态模型（~4.54M 参数、隐藏层 $C=192$）中支持 4 种鲜明中文人设，无需为每个音色维护独立权重：
+
+- **容量甜点区**：$C=192$ 下 2–4 个音色共享音素与变调表征，清晰度相互增益且区分明确；扩展至 8–10+ 音色时需考虑增宽通道至 $C=256$。
+- **槽位与权限机制**：
+  - 默认配置（`src/tiny_voca_zh/config.py`）：`Config.speakers = ("F1", "M1", "F2", "M2")`，训练器 `train.py` 加载新说话人数据时自动扩容并在 `--resume` 时保留检查点原槽位。
+  - 推理层（`src/tiny_voca_zh/infer.py`）：开放 `AVAILABLE_VOICES = ("F1", "M1", "F2", "F3")` 与 24 个中英文别名（`VOICE_ALIASES`），对未开放音色 `RESERVED_VOICES = ("M2",)` 显式抛错拦截。
+
+### 4 音色人设参数 (`VOICE_PROFILES`)
 
 | 发音人 | 角色人设 | 底层槽位 | 基频目标 ($F_0$) | `speed` / `pitch_shift` / `pitch_range` | 谱倾斜 (`timbre_tilt`) | 听感特征 |
 |---|---|---|---|---|---|---|
@@ -86,22 +93,40 @@ flowchart LR
 | **`F2`** | 成熟御姐音 (Vivian/Elena) | `F1` | $185.0\text{ Hz}$ | `0.985` / `-0.3036` / `0.95` | `+0.35` | 低沉磁性，胸腔共鸣增强，适合职场/知性 |
 | **`F3`** | 清脆少女音 (Mia/Anna) | `F1` | $285.0\text{ Hz}$ | `1.030` / `+0.1165` / `1.20` | `-0.52` | 明亮灵动，高频清晰轻快，适合动漫/生活助手 |
 
-### 谱倾斜时变调控 (`timbre_tilt`)
-在 `SourceFilter` 复倒谱域中，第 1 阶倒谱系数 $c_1$ 主导频谱能量的对数斜率：
+### 复倒谱倾斜解耦 (`timbre_tilt`)
+
+同性别音色（F1/御姐/少女）的基频分布存在重叠区（180–300 Hz），仅做升降调会导致音色串味。在 `SourceFilter.forward()` 的复倒谱域中，第 1 阶倒谱系数 $c_1$ 主导频谱能量对数斜率：
 $$\Delta H(\omega) \propto c_1 \cdot \cos(\omega)$$
 当前实现同时作用于**谐波支路**（$c_1 + \text{timbre\_tilt}$）与**清音噪声支路**（$n_1 + 0.5 \cdot \text{timbre\_tilt}$）：
-- 当 `timbre_tilt > 0` 时，增强低频共振峰并衰减高频毛刺，呈现温暖厚重磁性声线（御姐音）；
-- 当 `timbre_tilt < 0` 时，能量向高频转移，辅音与元音更加清脆明亮（少女音）。
-该调控直接叠加在倒谱张量上，零额外参数与推理开销。
+- `timbre_tilt > 0`：增强低频共振峰并衰减高频毛刺，呈现温暖厚重磁性声线（御姐音）；
+- `timbre_tilt < 0`：能量向高频转移，辅音与元音更加清脆明亮（少女音）。
+该调控直接叠加在倒谱张量上，零额外参数与计算开销；韵律层前同时保留 `frame_voices` 帧级说话人嵌入，供多说话人平行蒸馏联合学习。
+
+### 当前多音色基准验证
+
+| 评测维度 | 基线 (Run #1) | 当前交付指标 | 说明 |
+|---|---|---|---|
+| **综合声学误差 (`voice_error`)** | `105.4744` | **`2.3420`** | 相对误差降幅 **-97.8%** |
+| **ASR 字错误率 (`mean_cer`)** | `51.17%` | **`2.73%`**（12 句金标 **`2.61%`**） | F2 / F3 识别准确率高 |
+| **目标基频实测 ($F_0$)** | F1 251.6 / M1 167.9 Hz | **F1 245.0 / M1 180.2 / F2 185.1 / F3 285.0 Hz** | 误差 $\le 0.2\text{ Hz}$ |
+| **音色余弦间距** | `0.0000` | **F2-F1 `0.0345` / F3-F1 `0.0238` / F2-F3 `0.0744`** | 全部超过安全分离阈值 |
+| **CPU 单核推理速度 (RTF)** | `0.0195` | **`0.0143`**（~70× 实时率） | 合成 1s 语音耗时 < 15 ms |
+
+### 未来扩展预案（6–8 槽位，尚未启用）
+
+当未来扩展至 5–8 个原生独立训练音色且观察到同性别共振峰稀释时，可按以下方案演进：
+1. **8 槽位静态预留**：将 `Config.speakers` 固定扩展至 `("F1", "M1", "F2", "F3", "M2", "F4", "M3", "F5")`，保持 ONNX 签名稳定。
+2. **声学层轻量 FiLM 注入 (`AcousticFiLM`)**：在 `Acoustic Stack` 输入端对帧特征施加 $\mathbf{h}_{\text{out}} = \mathbf{h} \odot (1 + \boldsymbol{\gamma}(\text{voice})) + \boldsymbol{\beta}(\text{voice})$（零初始化，8 槽位增量仅 3,072 参数，纯点乘/加法兼容 ONNX）。
 
 ---
 
 ## ONNX 与多端离线部署 (ONNX, Web & Android)
 
-`tiny-voca-zh` 通过 `Exportable` 包装器将整个合成流水线（包括带限谐波振荡器与 STFT/iSTFT 复倒谱滤波）重写为固定权重的 `Conv1d` / `ConvTranspose1d` 标准算子，导出为单图静态 ONNX 模型（约 **21 MB**）：
+`tiny-voca-zh` 通过 `Exportable` 包装器将带限谐波振荡器与 STFT/iSTFT 复倒谱滤波重写为固定权重 `Conv1d` / `ConvTranspose1d` 标准算子，导出为单图静态 ONNX 模型（约 **21 MB**）：
 
 - **输入契约**：`tokens` (`int64[1, N]`), `stress` (`int64[1, N]`), `voice` (`int64[1]`), `speed` (`float32[1]`), `pitch_shift` (`float32[1]`), `pitch_range` (`float32[1]`)（可选 `noise` 用于确定性推理）。
 - **输出契约**：`audio` (`float32[1, S]`, 24 kHz 单声道波形), `durations` (`int64[1, N]`)。
-- **Web 端 (`web/`)**：ONNX Runtime Web（WebAssembly）+ 纯 JavaScript 汉语拼音前端与 267 KB 词典，无需 Pyodide，100% 离线秒级启动。
+- **伴随元数据 (`weights/tiny-voca-zh.json`)**：由 `export.py:metadata()` 自动生成并同步至 `web/public/assets/config.json` 与 `android/app/src/main/assets/config.json`，包含 `sample_rate`、`hop`、`voices`、`available_voices`、`voice_profiles`、`voice_aliases`、`voice_samples` 与 80 符号 `symbols` 表。
+- **Web 端 (`web/`)**：ONNX Runtime Web（WebAssembly）+ 纯 JS 汉语拼音前端与 267 KB 词典 + 峰值限幅 `limitPeak`，无需 Pyodide，100% 离线秒级启动。
 - **Android 原生端 (`android/`)**：Jetpack Compose + ONNX Runtime Mobile，Kotlin 1:1 移植汉语前端与峰值限幅，端侧 `AudioTrack` 流式播放。
 - **通用运行时**：支持 ONNX Runtime（Python、C++、C#、Rust）。

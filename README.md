@@ -4,7 +4,7 @@
 
 它仅有 **4.5M 参数**（~18 MB 权重文件），不需要任何重型神经声码器（如 HiFi-GAN），在普通 CPU 上可达到 **>70倍实时率**，并原生支持在浏览器中借助 WebAssembly/ONNX 纯客户端完全离线运行。
 
-[文档中心 (docs/README.md)](docs/README.md) · [模型架构 (docs/model.md)](docs/model.md) · [蒸馏复现手册 (docs/training_recipe.md)](docs/training_recipe.md) · [Mac Studio 指南 (docs/mac_studio_training_guide.md)](docs/mac_studio_training_guide.md) · [多音色方案 (docs/multi_voice_design.md)](docs/multi_voice_design.md) · [杂音修复记录 (docs/noise_fix_release_notes.md)](docs/noise_fix_release_notes.md) · [原项目 (tiny-voca)](https://github.com/n4ze3m/tiny-voca)
+[模型架构与多音色 (docs/model.md)](docs/model.md) · [蒸馏训练与 Mac Studio 指南 (docs/training_recipe.md)](docs/training_recipe.md) · [参考原项目 (tiny-voca)](https://github.com/n4ze3m/tiny-voca)
 
 ---
 
@@ -163,9 +163,7 @@ cd android
 
 ## 模型训练与验证门禁 (Training & Verification)
 
-详细训练手册请阅读：
-- **Mac Studio 专属指南**：[docs/mac_studio_training_guide.md](docs/mac_studio_training_guide.md)
-- **Qwen-TTS 教师蒸馏与门禁手册**：[docs/training_recipe.md](docs/training_recipe.md)
+完整环境配置、Apple Silicon MPS 调优、Qwen3-TTS 蒸馏流水线、G0–G3 门禁与排错手册请阅读：[docs/training_recipe.md](docs/training_recipe.md)。
 
 ### 1. 数据快照验证与干净从零训练（推荐）
 
@@ -196,7 +194,7 @@ make export-web CHECKPOINT=runs/baseline/checkpoint_best.pt
 
 ### 2. Mac Studio 一键调度脚本（Legacy）
 
-[`scripts/train_mac_studio.sh`](scripts/train_mac_studio.sh) 默认执行 **冒烟运行**（1,000 条文本、2,000 步、第 500 步开启 GAN），完整训练需显式传参。完整的环境要求、Qwen-TTS / FunASR 依赖与排错说明见 [Mac Studio 训练基线指南](docs/mac_studio_training_guide.md)。
+[`scripts/train_mac_studio.sh`](scripts/train_mac_studio.sh) 默认执行 **冒烟运行**（1,000 条文本、2,000 步、第 500 步开启 GAN），完整训练需显式传参。完整的环境要求、MPS 调优与排错说明见 [训练与实战手册](docs/training_recipe.md)。
 
 ---
 
