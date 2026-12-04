@@ -4,7 +4,7 @@
 
 它仅有 **4.5M 参数**（~18 MB 权重文件），不需要任何重型神经声码器（如 HiFi-GAN），在普通 CPU 上可达到 **>70倍实时率**，并原生支持在浏览器中借助 WebAssembly/ONNX 纯客户端完全离线运行。
 
-[Mac Studio 专属训练指南 (docs/mac_studio_training_guide.md)](docs/mac_studio_training_guide.md) · [Qwen-TTS 蒸馏复现手册 (docs/training_recipe.md)](docs/training_recipe.md) · [模型架构文档 (docs/model.md)](docs/model.md) · [杂音修复版本总结 (docs/noise_fix_release_notes.md)](docs/noise_fix_release_notes.md) · [多音色扩展方案 (docs/multi_voice_design.md)](docs/multi_voice_design.md) · [参考原项目 (tiny-voca)](https://github.com/n4ze3m/tiny-voca)
+[文档中心 (docs/README.md)](docs/README.md) · [模型架构 (docs/model.md)](docs/model.md) · [蒸馏复现手册 (docs/training_recipe.md)](docs/training_recipe.md) · [Mac Studio 指南 (docs/mac_studio_training_guide.md)](docs/mac_studio_training_guide.md) · [多音色方案 (docs/multi_voice_design.md)](docs/multi_voice_design.md) · [杂音修复记录 (docs/noise_fix_release_notes.md)](docs/noise_fix_release_notes.md) · [原项目 (tiny-voca)](https://github.com/n4ze3m/tiny-voca)
 
 ---
 
@@ -14,7 +14,7 @@
 - **超极速 (Fast)**：在主流四核 CPU 或手机端侧可达 **70x 实时率**以上。
 - **纯物理源-滤波合成 (Source-Filter Vocoder)**：基于 FastSpeech 2 与可微时变复倒谱滤波，彻底告别数十兆参数的神经声码器。
 - **现代汉语专属前端 (Mandarin Frontend)**：
-  - 声母（23）+ 韵母（38）+ 五声声调（阴平、阳平、上声、去声、轻声）。
+  - 声母（23）+ 韵母（40，含舌尖元音 `ir`/`iz`）+ 五声声调（阴平、阳平、上声、去声、轻声）。
   - 全面的文本归一化（数字、日期、年份、时间、百分比、货币、小数、标点规范化）。
   - 原生汉语变调引擎：完美支持 **“一”字变调**、**“不”字变调**、**3-3 连上变调** 以及词缀/重叠词**轻声**规则。
 - **随时随地运行 (Run Anywhere)**：原生提供 PyTorch、ONNX 以及纯浏览器端 ONNX Runtime Web 完整支持。
@@ -54,6 +54,7 @@ make speak-f3 TEXT="清脆灵动，我是少女音主播。" OUTPUT="output_f3.w
 
 # 批量生成御姐与少女候选盲测样本并固化参考干声
 make design-voices
+```
 
 ### 常用参数说明
 
@@ -103,7 +104,7 @@ python -m tiny_voca_zh.export \
   --output weights/tiny-voca-zh.onnx
 ```
 
-导出的 ONNX 模型接受 `tokens`, `tones`, `voice`, `speed`, `pitch_shift`, `pitch_range` 六个标准输入张量，直接输出 24 kHz 波形与时长，可在 C++、Android、iOS 或网页端无缝部署。
+导出的 ONNX 模型接受 `tokens`, `stress`, `voice`, `speed`, `pitch_shift`, `pitch_range` 六个标准输入张量，直接输出 24 kHz 波形与时长，可在 C++、Android、iOS 或网页端无缝部署。
 
 ---
 
@@ -196,6 +197,7 @@ make export-web CHECKPOINT=runs/baseline/checkpoint_best.pt
 ### 2. Mac Studio 一键调度脚本（Legacy）
 
 [`scripts/train_mac_studio.sh`](scripts/train_mac_studio.sh) 默认执行 **冒烟运行**（1,000 条文本、2,000 步、第 500 步开启 GAN），完整训练需显式传参。完整的环境要求、Qwen-TTS / FunASR 依赖与排错说明见 [Mac Studio 训练基线指南](docs/mac_studio_training_guide.md)。
+
 ---
 
 ## 自动化测试 (Tests)

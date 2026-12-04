@@ -21,11 +21,10 @@ flowchart TD
 
 ```bash
 python scripts/build_text_zh.py \
-  --output data/chinese_sentences.jsonl \
-  --count 10000 \
+  --output data/corpus_zh_16k.jsonl \
+  --count 16000 \
   --seed 20261116
 ```
-
 输出文件包含 `id`, `text`, `character_count`, `split` (train/validation/test)。
 
 ---
@@ -36,20 +35,23 @@ python scripts/build_text_zh.py \
 
 ```bash
 python scripts/generate_audio_qwen.py \
-  --scripts data/chinese_sentences.jsonl \
-  --root data/qwen_recordings \
+  --scripts data/corpus_zh_16k.jsonl \
+  --root data/qwen_synthetic_dataset \
   --model Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice \
-  --backend qwen \
+  --voices F1,M1,F2,F3 \
+  --batch-size 16 \
+  --asr-workers 4 \
+  --cer-threshold 0.05 \
   --device mps
 ```
 
 ### 核心机制：
-1. **发音人配置与音色克隆 (Speaker & Voice Cloning)**：默认使用 `CustomVoice` 内置发音人（`serena` 为 F1 女声播音员，`uncle_fu` 为 M1 成熟普通话男声，`vivian` 为 F2 成熟御姐音，`mia` 为 F3 清脆少女音）；亦可使用 `Base` 模型传入 3~5 秒参考音频进行零样本音色克隆（详见 [mac_studio_training_guide.md](mac_studio_training_guide.md#21-qwen3-tts-customvoice-内置-speaker-清单与选型依据)）。
-2. **ASR 自动筛查 (Screening)**：使用统一的无提示中文 ASR（`FunASR paraformer-zh`，不传参考文本 `initial_prompt`）识别合成出的音频，并在参考文本与识别结果两侧统一数字写法后计算 CER，剔除高于阈值的幻觉或含混片段。
-3. **峰值标准化 (Peak Normalization)**：标准化到 `0.95`，保存为 24 kHz 采样率的 PCM WAV/FLAC。
-4. **断点续跑 (Resumable)**：内部使用 SQLite 数据库记录已生成条目，随时可安全中断与恢复。
+1. **发音人配置与自动路由**：默认使用 `CustomVoice` 内置发音人（`F1 -> serena` 标准女声、`M1 -> uncle_fu` 成熟男声、`F2 -> vivian` 成熟御姐音、`F3 -> mia`，当模型不含 `mia` 时自动路由至 `ono_anna`；详见 [mac_studio_training_guide.md](mac_studio_training_guide.md#阶段-2教师音频合成与智能-asr-质检发音人选型)）。亦可配合 `scripts/design_voice_candidates.py`（`make design-voices`）做候选音色盲测。
+2. **长度分桶与异步质检**：默认按归一化后文本长度排序分桶以降低自回归推理尾部 padding 延迟（可用 `--no-sort` 关闭），并通过后台异步线程队列并行执行 ASR 质检与落盘。
+3. **无提示 ASR 自动筛查**：通过统一接口 `load_asr(backend="auto")`（优先 `FunASR paraformer-zh`，不传 `initial_prompt`）识别合成音频，两侧统一数字归一化后计算 CER，剔除超过 `--cer-threshold`（默认 `0.05`）的幻觉或含混片段。
+4. **峰值标准化与断点续跑**：通过质检的音频峰值归一化至 `0.95` 并保存为 24 kHz 单声道 `.wav`；内部由 `state.sqlite` 追踪每条状态与重试次数（`--max-attempts`），随时可安全中断与恢复。
 
-> 注：若在没有 24GB 显存显卡的本地 Mac 机器上进行流程测试，脚本内置了 `--backend auto` 兼容回退模式，可自动调用系统高品质发音引擎完成小规模试跑。
+> 一键串联步骤一至步骤四（支持后台运行与断点续跑）：执行 `make pipeline-16k` 并通过 `make pipeline-status` 观察进度。
 
 ---
 
@@ -59,14 +61,13 @@ python scripts/generate_audio_qwen.py \
 
 ```bash
 python -m tiny_voca_zh.prepare \
-  --inputs data/qwen_recordings/audio \
-  --manifest data/qwen_recordings/manifest.jsonl \
-  --output features \
-  --speaker F1
-  # 注：亦可指定 M1、F2、F3，或省略 --speaker 自动根据音频后缀识别
+  --inputs data/qwen_synthetic_dataset/audio \
+  --manifest data/qwen_synthetic_dataset/manifest.jsonl \
+  --output data/features
+  # 可选：指定 --speaker F1|M1|F2|F3；默认优先读取 manifest 或根据音频文件名后缀自动识别
 ```
 
-输出保存在 `features/` 目录，包含每条语音的 `.pt` 声学张量与汇总索引 `features.jsonl`。
+输出保存在 `data/features/` 目录，包含每条语音的 `.pt` 声学张量、校验指纹 `preparation.json`（支持增量缓存跳过已完成条目）与汇总索引 `features.jsonl`。
 
 ---
 
@@ -76,20 +77,93 @@ python -m tiny_voca_zh.prepare \
 
 ```bash
 python -m tiny_voca_zh.annotate \
-  --features features \
-  --transcripts data/qwen_recordings/manifest.jsonl \
-  --output annotations \
+  --features data/features \
+  --transcripts data/qwen_synthetic_dataset/manifest.jsonl \
+  --output data/annotations \
   --split all \
   --strict-qc
 ```
 
-生成供训练使用的 `annotations/train.jsonl` 与 `annotations/annotations.json`。
+生成供训练使用的 `data/annotations/{train,validation,test}.jsonl` 与质量报告 `data/annotations/annotations.json`（同样具备指纹感知增量缓存）。
 
 ---
 
-## 迁移微调旧 IPA 底座（Legacy Warm Start）
+## 步骤五：训练正确性验证门禁 (Verification Gates: G0–G3)
 
-旧版 `tiny-voca-zh-legacy.pt` 使用 76 个 IPA token、3 档重音和 F2/M2 说话人嵌入，不能作为当前中文前端的普通 `--resume` 检查点。使用 `--legacy-warm-start` 时，训练器会加载所有形状兼容的共享层；将中文 token embedding 初始化为对应 IPA 行的均值；将 6 个声调映射至旧 3 档重音；并把 F1/M1 的说话人嵌入初始化为旧 F2/M2。
+禁止跳过数据校验直接全量开训，也禁止基于旧权重做短微调充当“快速验证”。请按门禁顺序验证数据底座、训练链路与对齐配方：
+
+1. **G0 + G1 数据与对齐体检**：
+   ```bash
+   make verify-data SNAP=data/snapshots/baseline
+   # 对 16k 全量语料：
+   make verify-data SNAP=data/snapshots/qwen_16k_v1 AUDIO_ROOT=data/qwen_synthetic_dataset
+   ```
+   包含：无 prompt 重新筛查（`rescreen`）、manifest/features/annotations 三方对齐与跨集防泄漏校验（`provenance`）、验证集教师底线与 step-0 随机初始化检查（`asr-floor`）、以及不依赖 pyin 的独立信号对齐体检（`alignment`）。
+2. **G2 从零过拟合 32 条（排查代码与尺度 Bug）**：
+   ```bash
+   make verify-overfit SNAP=data/snapshots/baseline
+   ```
+   在 32 条均衡（F1、M1、F2、F3 各 8 条，或双音色各 16 条）多样化干净样本上从零训练 2000 步（关闭 GAN），并对比三种推理模式（A 全部给真实值 / B 只给真实时长 / C 完全由模型预测）的 CER。
+3. **G3 干净对齐 vs 脏对齐对照实验（验证训练方式）**：
+   ```bash
+   make verify-ablation SNAP=data/snapshots/baseline
+   ```
+   在完全相同的文本与随机种子下对比修复前后的对齐标注，确认未见验证集上的 `duration_length_error` 与 `mel` 稳定改善且各音色（F1/M1/F2/F3）同步收益。
+
+---
+
+## 步骤六：两阶段端到端模型训练 (Two-Phase Training)
+
+`tiny-voca` 的核心在于两阶段训练法，在大幅减少参数量的同时保证音质饱满无杂音：
+
+```bash
+# 前台启动（自动校验 SNAP 下的 G0+G1 门禁，默认 SNAP=data/snapshots/baseline，输出 runs/baseline）
+make train
+
+# 后台启动（日志写入 runs/baseline/train.out、PID 写入 runs/baseline/train.pid）
+make train-bg
+make train-status
+
+# 断点续训（--resume 自动保留原 checkpoint 的 config.speakers）
+make train-resume RESUME=runs/baseline/checkpoint_latest.pt
+
+# 16k 全量语料通过 make verify-data 后，切换至 104k 步配方：
+make train-bg SNAP=data/snapshots/qwen_16k_v1 STEPS=104000 GAN_START=8000 HALF_LIFE=50000 TEACHER_HOLD=10000 TEACHER_RAMP=50000
+```
+
+### 训练阶段解析：
+1. **阶段 1：纯谱回归阶段（步骤 0 ~ 8,000）**
+   - 目标：让时长预测器、基频预测器、文本编码器与源-滤波复倒谱头快速建立基本的语音轮廓。
+   - 损失项：多分辨率 STFT 损失 + 80 维 Mel 谱 L1 损失 + 时长 MSE + 基频与清浊度交叉熵。
+2. **阶段 2：多尺度 GAN 对抗精调（步骤 8,000 ~ 60,000 / 104,000）**
+   - 启用 **多周期判别器 (MPD, 周期 2, 3, 5, 7, 11)** 与 **多分辨率频谱判别器 (MRD)**，并配合 `2000` 步 GAN Warmup、特征匹配权重 `20.0` 与动态梯度范数平衡（`--gan-ratio 0.5`）。
+   - 消除纯均方误差回归导致的发闷与平滑效应，使辅音爆破音清脆、元音共振峰清晰。
+
+---
+
+## 步骤七：金标评测、ONNX 导出与多端部署
+
+训练完成后，运行 12 句 4 音色金标盲测，并一键导出静态 ONNX 计算图同步至 Web 与 Android：
+
+```bash
+# 12 句金标测试集评测（覆盖 F1/M1/F2/F3，输出分音色 CER 与 RTF）
+make eval-golden CHECKPOINT=runs/baseline/checkpoint_best.pt
+
+# 导出静态 ONNX 并同步至 Web 静态资源目录
+make export-web CHECKPOINT=runs/baseline/checkpoint_best.pt
+
+# 同步模型与词典资产至 Android 工程
+make export-android
+
+# 启动本地 8080 端口静态 Web 演示页试听
+make web-serve
+```
+
+---
+
+## 附录：迁移微调旧 IPA 底座（Legacy Warm Start）
+
+旧版 `tiny-voca-zh-legacy.pt` 使用 76 个 IPA token、3 档重音和 `F2/M2` 说话人嵌入，不能作为当前中文前端的普通 `--resume` 检查点。使用 `--legacy-warm-start` 时，训练器会加载所有形状兼容的共享层，将中文 token embedding 初始化为对应 IPA 行的均值，将 6 个声调映射至旧 3 档重音，并将说话人嵌入迁移至当前中文音色空间。
 
 先冻结继承的 SourceFilter 声码器，再逐步解冻：
 
@@ -110,72 +184,4 @@ python -m tiny_voca_zh.train \
   --gan-start 1500
 ```
 
-这只是迁移可行性实验，不是自然中文质量承诺。比较该运行与随机初始化基线时，应固定训练/验证划分、未见文本和 ASR CER；不可信的时长标注必须先修复并重新生成。
-
----
-
-## 步骤五：两阶段端到端模型训练 (Two-Phase Training)
-
-`tiny-voca` 的核心创新在于两阶段训练法，在大幅减少参数量的同时保证音质饱满无杂音：
-
-```bash
-# 前台启动（自动校验 SNAP 下的 G0+G1 门禁，默认 SNAP=data/snapshots/baseline，输出 runs/baseline）
-make train
-
-# 后台启动（日志写入 runs/baseline/train.out、PID 写入 runs/baseline/train.pid）
-make train-bg
-make train-status
-
-# 断点续训
-make train-resume RESUME=runs/baseline/checkpoint_latest.pt
-
-# 16k 全量语料通过 make verify-data 后，切换至 104k 步配方：
-make verify-data SNAP=data/snapshots/qwen_16k_v1 AUDIO_ROOT=data/qwen_synthetic_dataset
-make train-bg SNAP=data/snapshots/qwen_16k_v1 STEPS=104000 GAN_START=8000 HALF_LIFE=50000 TEACHER_HOLD=10000 TEACHER_RAMP=50000
-```
-
-### 训练阶段解析：
-1. **阶段 1：纯谱回归阶段（步骤 0 ~ 8,000）**
-   - 目标：让时长预测器、基频预测器、文本编码器与源-滤波复倒谱头快速建立基本的语音轮廓。
-   - 损失项：多分辨率 STFT 损失 + 80 维 Mel 谱 L1 损失 + 时长 MSE + 基频与清浊度交叉熵。
-2. **阶段 2：加入多尺度 GAN 对抗训练（步骤 8,000 ~ 104,000）**
-   - 启用 **多周期判别器 (Multi-Period Discriminators, 周期 2, 3, 5, 7, 11)** 与 **多分辨率频谱判别器 (Multi-Resolution Spectrogram Discriminators)**。
-   - 消除声学模型常见的均方误差平滑效应（模糊与发闷），使辅音爆破音清脆、元音共振峰清晰。
-
----
-
-## 步骤六：导出并部署到 ONNX / Web
-
-训练完成后，一键将生成器导出为无外部依赖的静态 ONNX 计算图：
-
-```bash
-make eval-golden CHECKPOINT=runs/baseline/checkpoint_best.pt
-make export-web CHECKPOINT=runs/baseline/checkpoint_best.pt
-```
-
-启动纯静态 Web 演示页验证效果：
-```bash
-python3 -m http.server -d web/public 8080
-```
-
----
-
-## 步骤七：训练正确性验证门禁 (Verification Gates: G0–G3)
-
-禁止基于旧权重做短微调充当“快速验证”。请按门禁顺序验证数据底座、训练链路与对齐配方：
-
-1. **G0 + G1 数据与对齐体检**：
-   ```bash
-   make verify-data SNAP=data/snapshots/baseline
-   ```
-   包含：无 prompt 重新筛查（`rescreen`）、manifest/features/annotations 三方对齐与防泄漏校验（`provenance`）、验证集教师底线与 step-0 随机初始化 SANITY 检查（`asr-floor`）、以及不依赖 pyin 的独立信号对齐体检（`alignment`）。
-2. **G2 从零过拟合 32 条（排查代码与尺度 Bug）**：
-   ```bash
-   make verify-overfit SNAP=data/snapshots/baseline
-   ```
-   在 32 条均衡（F1、M1、F2、F3 各 8 条，或双音色各 16 条）多样化干净样本上从零训练 2000 步（关闭 GAN），并对比三种推理模式（A 全部给真实值 / B 只给真实时长 / C 完全由模型预测）的 CER。
-3. **G3 干净对齐 vs 脏对齐对照实验（验证训练方式）**：
-   ```bash
-   make verify-ablation SNAP=data/snapshots/baseline
-   ```
-   在完全相同的文本与随机种子下对比修复前后的对齐标注，确认未见验证集上的 `duration_length_error` 与 `mel` 稳定改善且各音色（F1/M1/F2/F3）同步收益。
+> 这仅用于迁移可行性对照实验，并非生产质量配方。比较迁移运行与随机初始化基线时，应固定训练/验证划分、未见文本和 ASR CER。

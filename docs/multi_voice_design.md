@@ -1,85 +1,62 @@
-# tiny-voca-zh 单模型多音色（御姐音 / 少女音）技术方案与实施规范
+# tiny-voca-zh 单模型多音色（御姐音 / 少女音）技术方案与实施记录
 
-- **状态**：已落地实施并通过全链路基准验证 (Status: Implemented & Verified; Autoresearch voice_error: 2.3420, Golden CER: 2.61%)
-- **目标**：在保持单一静态模型（~4.55M 参数，ONNX ~21 MB）与极致推理性能（RTF < 0.015）的前提下，实现同一模型原生支持多音色（标准女声 F1、标准男声 M1、成熟御姐音 F2、清脆少女音 F3，并支持未来扩展至 6–8 槽位）。
+- **状态**：4 音色推理与蒸馏管线已落地验证（Autoresearch `voice_error: 2.3420`，盲测金标 CER：`2.61%`，CPU RTF：`0.0143`）；原生 8 槽位与 `AcousticFiLM` 保留为下一阶段演进预案。
+- **目标**：在保持单一静态模型（~4.54M 参数，PyTorch ~18 MB / ONNX ~21 MB）与极致推理性能（RTF < 0.015）的前提下，实现同一模型原生支持多音色（`F1` 标准女声、`M1` 标准男声、`F2` 成熟御姐音、`F3` 清脆少女音，预留 `M2` 及未来扩展槽位）。
 - **核心原则**：
   1. **零多模型冗余**：不为每个音色部署独立权重，所有音色共享 Transformer 文本编码器与声学生成主干。
-  2. **毫秒级低成本切换**：仅通过输入张量 `voice`（`0, 1, 2, 3...`）切换，单步增量参数 < 1.5 KB。
+  2. **毫秒级低成本切换**：通过统一发音人标识与伴随元数据配置文件切换，无额外模型加载开销。
   3. **声学共振峰彻底解耦**：避免同性别音色（F1/御姐/少女）退化为“单一音色简单升降调”。
 
 ---
 
-## 1. 架构容量分析与音色扩展边界
+## 1. 架构容量分析与当前槽位机制
 
 ### 1.1 参数量与容量评估
 
 当前主干网络隐藏层维度 $C=192$。实验与理论容量边界如下：
 
-| 音色数量 | 4.5M 主干表现 | 风险与表现 | 建议应对 |
+| 音色数量 | 4.54M 主干表现 | 风险与表现 | 建议应对 |
 |---|---|---|---|
-| **2–4 个** | **最佳无损甜点区** | 共享文本音素与拼音变调表征，发音清晰度相互增益；音色区分明显。 | 首发推荐规格（F1、M1、F2、F3）。 |
-| **5–6 个** | **良好（需声学注入）** | 依赖声学前馈网络显式注入发音人条件，防止共振峰平均化。 | 预留槽位至 6–8 个，按需扩展少年音、大叔音。 |
+| **2–4 个** | **最佳无损甜点区** | 共享文本音素与拼音变调表征，发音清晰度相互增益；音色区分明显。 | 当前已交付规格（`F1`、`M1`、`F2`、`F3`）。 |
+| **5–6 个** | **良好（建议声学注入）** | 需在声学前馈网络显式注入发音人条件，防止共振峰平均化。 | 后续按需扩展少年音、大叔音（预案见第 7 节）。 |
 | **8–10+ 个** | **容量饱和** | 192 维表征发生通道争用，多音色间可能发生音色塌陷或清浊误判。 | 需提升通道至 $C=256$（总参数量增至 ~8M）。 |
 
-### 1.2 预留槽位设计
+### 1.2 当前槽位配置与自动扩展（已落地）
 
-在 `Config` 中将发音人槽位直接定义为 8 槽，避免后续新增音色导致 `state_dict` 维度不匹配：
-
-```python
-# src/tiny_voca_zh/config.py
-speakers: tuple[str, ...] = ("F1", "M1", "F2", "F3", "M2", "F4", "M3", "F5")
-```
-
-- 未使用的槽位权重保留在 Embedding 矩阵中，不产生计算开销。
-- 导出的 ONNX 模型维度固定，后续发布新音色无需修改客户端输入签名。
+- **默认配置 (`src/tiny_voca_zh/config.py`)**：`Config.speakers = ("F1", "M1", "F2", "M2")`。
+- **推理层人设与权限 (`src/tiny_voca_zh/infer.py`)**：
+  - `AVAILABLE_VOICES = ("F1", "M1", "F2", "F3")`，支持 24 个中英文别名（`VOICE_ALIASES`，如 `御姐`/`VIVIAN`/`少女`/`MIA` 等）。
+  - `RESERVED_VOICES = ("M2",)`，请求未开放音色时显式抛出异常拦截。
+  - 当前发布权重中，`F2`（御姐）与 `F3`（少女）在 `VOICE_PROFILES` 中复用 `F1` 底层槽位并叠加经校准的 `speed` / `pitch_shift` / `pitch_range` / `timbre_tilt` 物理参数。
+- **训练层动态扩容 (`src/tiny_voca_zh/train.py`)**：加载含 `F3` 等新说话人的标注集时自动扩展 `Config.speakers`，断点续训（`--resume`）自动保留检查点原有 `speakers` 配置，无需手工改代码。
 
 ---
 
-## 2. 避免“多女声音色串味”的关键改造
+## 2. 避免“多女声音色串味”的物理声学解耦（已落地）
 
-### 2.1 当前架构缺陷分析
+当同性别的 `F1`（标准播音）、`F2`（御姐）和 `F3`（少女）共存时，基频分布存在重叠区（180–300 Hz），核心音色差异体现在**声道共振峰斜率、高频能量分布与韵律动态**。
 
-当前 `model.py` 的音色注入路径：
-1. `tokens + stress + voices(speakers)` $\to$ `Encoder (4层)`
-2. `expanded + frame_position + frame_voices(speakers)` $\to$ `Prosody Stack (2层)`
-3. `hidden` 经过 `Prosody Stack` 与 `prosody_projection` 后送入 `Acoustic Stack (5层)` $\to$ **缺少直接音色注入**。
+### 2.1 `SourceFilter` 复倒谱倾斜解耦 (`src/tiny_voca_zh/model.py`)
 
-- **问题**：在仅有 `F1` 和 `M1` 时，男女声基频差距达一个八度，仅靠 F0 就能自然区分。
-- **瓶颈**：当同性别的 `F1`（标准播音）、`F2`（御姐）和 `F3`（少女）共存时，基频分布存在重叠区（180–300 Hz），核心音色差异体现在**声道共振峰、高阶谱包络、气声比例与能量动态**。由于 `Acoustic Stack` 缺少独立的音色调制，深层特征经多次 LayerNorm 后，音色条件容易被稀释，导致三个女声听感趋同。
+当前版本在物理源-滤波器声码器（`SourceFilter.forward`）中直接引入零参数开销的 `timbre_tilt` 调控，同时作用于**谐波支路**与**清音噪声支路**：
 
-### 2.2 声学层轻量 Speaker FiLM 注入
+- **谐波复倒谱第 1 阶**：`c_1' = c_1 + timbre_tilt`
+- **噪声声道滤波第 1 阶**：`n_1' = n_1 + 0.5 * timbre_tilt`
 
-在 `Acoustic Stack`（或各 Block 输入）引入轻量特征线性调制（Feature-wise Linear Modulation, FiLM）：
+各人设经 Autoresearch 联合校准的声学配置（同步于 `src/tiny_voca_zh/infer.py`、`web/public/worker.js`、`android/.../TtsEngine.kt`）：
 
-$$\mathbf{h}_{\text{out}} = \mathbf{h} \odot (1 + \boldsymbol{\gamma}(\text{voice})) + \boldsymbol{\beta}(\text{voice})$$
+| 音色 | `speaker_slot` | `speed` | `pitch_shift` | `pitch_range` | `timbre_tilt` | 效果 |
+|---|---|---:|---:|---:|---:|---|
+| **`F1`** | `F1` | `1.000` | `-0.0265` | `1.00` | `0.00` | 标准女声基准（245 Hz） |
+| **`M1`** | `M1` | `1.000` | `+0.0710` | `1.00` | `0.00` | 标准男声基准（180 Hz） |
+| **`F2`** | `F1` | `0.985` | `-0.3036` | `0.95` | `+0.35` | 低沉磁性、增强低频胸腔共鸣（185 Hz） |
+| **`F3`** | `F1` | `1.030` | `+0.1165` | `1.20` | `-0.52` | 清脆明亮、高频清晰轻快（285 Hz） |
 
-```python
-# 伪代码实现 (src/tiny_voca_zh/model.py)
-class AcousticFiLM(nn.Module):
-    def __init__(self, channels: int, num_speakers: int):
-        super().__init__()
-        self.gamma = nn.Embedding(num_speakers, channels)
-        self.beta = nn.Embedding(num_speakers, channels)
-        nn.init.zeros_(self.gamma.weight)
-        nn.init.zeros_(self.beta.weight)
-
-    def forward(self, x: torch.Tensor, speaker: torch.Tensor) -> torch.Tensor:
-        # speaker: [B]
-        g = self.gamma(speaker)[:, None, :]  # [B, 1, C]
-        b = self.beta(speaker)[:, None, :]   # [B, 1, C]
-        return x * (1.0 + g) + b
-```
-
-- **参数增量**：$2 \times 8 \times 192 = 3,072$ 参数（约 12 KB），几乎可忽略。
-- **算子兼容性**：仅包含点乘与加法，完全兼容 ONNX Runtime Web 及移动端，无额外算子开销。
-- **声学增益**：显式调整声码器倒谱滤波器的包络增益，直接拉开不同发音人的声道共振峰质感。
-
----
+> 此外，模型在韵律层前保留 `frame_voices` 帧级说话人嵌入，配合 4 音色全量平行蒸馏训练可进一步学习各音色的独立声学表征。
 
 ## 3. 源-滤波器声码器与特征提取适配
 
-针对不同音色的物理发音特性，打破 `prepare.py` 中基于 `is_male` 的二分硬编码，改为按发音人配置的声学档案字典：
-
+针对不同音色的物理发音特性，`src/tiny_voca_zh/prepare.py` 已落地按规范化说话人映射的自适应基频与窗长策略（而非旧版 `is_male` 二分硬编码）：
 ### 3.1 声学档案配置表
 
 | 音色代号 | 人设类型 | 基频下限 $f_{0,\min}$ | 基频上限 $f_{0,\max}$ | 参考基频 $f_{0,\text{ref}}$ | pYIN 窗长 | 目标声学特征 |
@@ -122,10 +99,9 @@ flowchart TD
     end
 ```
 
-- **推荐路径**：**方案 A**。
-  - 先用 `Qwen3-TTS-12Hz-1.7B-VoiceDesign` 通过自然语言（如：“28岁职场成熟女性，声线低沉有磁性，发音沉稳自信”）生成 5–10 句候选干声并人工选优，固化为 `yujie_ref.wav`。
-  - 同样方式设计少女音（如：“17岁高中少女，清脆甜美，语调活泼灵动，发音明亮”），固化为 `shaonv_ref.wav`。
-  - 最终全量数据集**强制使用 `Qwen3-TTS-12Hz-1.7B-Base` 的克隆模式批量生成**，杜绝纯 VoiceDesign 导致的句间音色漂移。
+- **当前 16k 流水线实操**：
+  - `scripts/run_16k_pipeline.sh` 与 `scripts/generate_audio_qwen.py` 默认使用 `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`（`F1: serena`, `M1: uncle_fu`, `F2: vivian`, `F3: ono_anna` / `mia` 自动路由）批量合成 4 音色平行语料。
+  - 若需定制全新非内置音色，可使用 `make design-voices`（`scripts/design_voice_candidates.py`）先生成候选干声盲听固化，再通过 `Qwen3-TTS-12Hz-1.7B-Base` 克隆模式批量生成，杜绝句间音色漂移。
 
 ---
 
@@ -136,16 +112,9 @@ flowchart TD
 - **核心原则**：抽取 4,000–8,000 句标准汉语文料，**让 F1、M1、F2、F3 朗读完全一致的文本内容**。
 - **解耦优势**：在 4.5M 极小参数约束下，平行语料强制模型将「字音/分词/声调」与「发音人嵌入/共振峰包络/F0轮廓」数学解耦，彻底避免“特定句式或词汇只认某一种音色”的偏置问题。
 
-### 5.2 音色均衡采样 (Balanced Sampling)
+### 5.2 音色均衡采样 (Balanced Sampling，已落地)
 
-在 `src/tiny_voca_zh/data.py` 的采样器中引入均衡机制：
-
-```python
-# 伪代码：每个 step 按概率平权选择发音人批次
-speaker_weights = {spk: 1.0 / len(dataset_per_spk[spk]) for spk in available_speakers}
-```
-
-保证在梯度更新过程中，各音色的前向误差贡献权重一致，杜绝大样本音色反向吞噬小样本音色。
+`src/tiny_voca_zh/data.py` 中的 `BucketSampler` 已支持多说话人均衡采样（按说话人平权轮换/配额调度），保证梯度更新中各音色贡献权重一致，杜绝大样本音色反向吞噬小样本音色。
 
 ### 5.3 训练全阶段超参表
 
@@ -160,55 +129,48 @@ speaker_weights = {spk: 1.0 / len(dataset_per_spk[spk]) for spk in available_spe
 
 为使 Web 端、Android 端和 CLI 工具在模型扩展音色时无需修改业务代码，将发音人映射解耦至导出的伴随元数据：
 
-### 6.1 `weights/tiny-voca-zh.json` 元数据契约
+### 6.1 `weights/tiny-voca-zh.json` 实际元数据契约
+
+由 `src/tiny_voca_zh/export.py:metadata()` 自动生成，并同步至 `web/public/assets/config.json` 与 `android/app/src/main/assets/config.json`：
 
 ```json
 {
-  "version": 4,
-  "channels": 192,
   "sample_rate": 24000,
   "hop": 256,
-  "voices": [
-    {"id": "F1", "index": 0, "name": "标准女声 (Serena)", "gender": "female"},
-    {"id": "M1", "index": 1, "name": "标准男声 (Uncle Fu)", "gender": "male"},
-    {"id": "F2", "index": 2, "name": "成熟御姐 (Vivian/Elena)", "gender": "female"},
-    {"id": "F3", "index": 3, "name": "清脆少女 (Mia)", "gender": "female"}
-  ]
+  "voices": ["F1", "M1", "F2", "M2"],
+  "available_voices": ["F1", "M1", "F2", "F3"],
+  "voice_profiles": {
+    "F1": {"speaker_slot": "F1", "speed": 1.0, "pitch_shift": -0.0265, "pitch_range": 1.0, "timbre_tilt": 0.0, "name": "标准女声 (Serena)"},
+    "M1": {"speaker_slot": "M1", "speed": 1.0, "pitch_shift": 0.071, "pitch_range": 1.0, "timbre_tilt": 0.0, "name": "标准男声 (Uncle Fu)"},
+    "F2": {"speaker_slot": "F1", "speed": 0.985, "pitch_shift": -0.3036, "pitch_range": 0.95, "timbre_tilt": 0.35, "name": "成熟御姐 (Vivian/Elena)"},
+    "F3": {"speaker_slot": "F1", "speed": 1.03, "pitch_shift": 0.1165, "pitch_range": 1.2, "timbre_tilt": -0.52, "name": "清脆少女 (Mia/Anna)"}
+  },
+  "voice_aliases": {"御姐": "F2", "VIVIAN": "F2", "少女": "F3", "MIA": "F3", "...": "..."},
+  "voice_samples": {"F1": 215, "M1": 199, "F2": 200, "M2": 0, "F3": 200},
+  "symbols": ["<pad>", "<bos>", "..."]
 }
 ```
 
 ### 6.2 客户端消费方式
 
-- **CLI (`infer.py`)**：根据 `config.speakers` 动态匹配传入参数，支持通过别名或索引选择音色。
-- **Web 端 (`worker.js` / `index.html`)**：页面加载时通过 `fetch("assets/model.json")` 动态生成 `<select id="voice-select">` 选项，用户切换时直接传递 `voice: BigInt(index)`。
-- **Android 原生端**：Compose UI 从 Assets 中的 JSON 读取并渲染音色单选组。
+- **CLI (`infer.py`)**：通过 `canonical_speaker()` 统一解析 `voice_aliases`，应用 `VOICE_PROFILES` 参数并拦截 `RESERVED_VOICES`。
+- **Web 端 (`web/public/worker.js` / `index.html`)**：内置同步的人设参数与别名表，支持 4 音色一键切换与示例句自动联动。
+- **Android 原生端 (`android/.../TtsEngine.kt` / `TtsScreen.kt`)**：与 Python/Web 1:1 对齐 4 音色配置与别名映射，并通过跨平台一致性单元测试校验。
 
 ---
 
-## 7. 实施路线图 (Milestones)
+## 7. 交付状态、验证结果与后续演进预案
 
-```mermaid
-flowchart LR
-    M1["M1: 提示词与干声盲听<br/>(生成候选干声并定型)"] --> M2["M2: 架构升级与小规模验证<br/>(FiLM 注入 + 每音色 1.5k 句)"]
-    M2 --> M3["M3: 全量平行语料与联合训练<br/>(每音色 6k 句 + 60k 步 GAN)"]
-    M3 --> M4["M4: 端侧导出与发布<br/>(ONNX 同步 Web / Android)"]
-```
+### 7.1 阶段交付状态
 
-1. **M1（音色定型，0.5 天）**：
-   - 编写 `scripts/design_voice_candidates.py`，生成御姐与少女候选干声。
-   - 人工试听评估，冻结 `data/references/yujie_ref.wav` 与 `data/references/shaonv_ref.wav`。
-2. **M2（小规模闭环验证，1 天）**：
-   - 在 `model.py` 落地 `AcousticFiLM`。
-   - 改造 `prepare.py` 声学档案映射。
-   - 合成 4 音色 $\times$ 1,500 句小数据集，执行 15,000 步烟雾实验，验证音色能否清晰分离。
-3. **M3（全量数据与训练，2–3 天）**：
-   - 跑完 4 音色 $\times$ 6,000 句全量蒸馏与 ASR 质检。
-   - 启动 60,000 步完整 GAN 训练，通过金标集评估 CER 与 RTF。
-4. **M4（多端同步与交付，0.5 天）**：
-   - 导出 `weights/tiny-voca-zh.onnx` 及 `tiny-voca-zh.json`。
-   - 同步 Web 静态资源与 Android 工程资产，完成端到端多音色切换验证。
+| 阶段 | 内容 | 当前状态 |
+|---|---|---|
+| **M1 候选音色与干声工具** | `scripts/design_voice_candidates.py`（`make design-voices`）与 4 音色别名统一 | **已完成** |
+| **M2 物理声学解耦与特征适配** | `SourceFilter` `timbre_tilt` 谐波/噪声解耦、`prepare.py` 分说话人 F0 档案、均衡采样器 | **已完成** |
+| **M3 端侧同步与基准验证** | Python / ONNX / Web / Android 4 音色同步与跨平台测试、`benchmark_multi_voice.py` 基准 | **已完成** |
+| **M4 16k 4 音色全量重训** | `make pipeline-16k`（F1/M1/F2/F3）全量合成、G0–G3 门禁与 104k 步原生多说话人训练 | **进行中** |
 
-### 7.1 验证结果 (Verification Results)
+### 7.2 当前基准验证结果 (Verification Results)
 
 | 评测维度 | 基线指标 (Run #1) | 当前交付指标 | 优化收益 |
 |---|---|---|---|
@@ -221,4 +183,11 @@ flowchart LR
 | **音色余弦间距 (F2 vs F1)** | 0.0000 | **0.0345** (安全线 >0.032) | 零混淆惩罚 |
 | **音色余弦间距 (F3 vs F1)** | 0.0000 | **0.0238** (安全线 >0.022) | 零混淆惩罚 |
 | **音色余弦间距 (F2 vs F3)** | 0.0000 | **0.0744** (安全线 >0.060) | 共振峰清晰解耦 |
-| **CPU 单核推理速度 (RTF)** | 0.0195 | **0.0157** | **63.7 倍实时率** (合成耗时 < 0.016s/s) |
+| **CPU 单核推理速度 (RTF)** | 0.0195 | **0.0143**（最新基准，~70x 实时率） | 较基线提速 **26.7%**（合成耗时 < 0.015s/s） |
+
+### 7.3 未来扩展预案（6–8 槽位与声学层 FiLM 注入）
+
+> 以下设计尚未写入主干代码，仅在扩展至 5–8 个原生独立音色并观察到同性别声学表征稀释时启用：
+
+1. **8 槽位静态预留**：将 `Config.speakers` 固定扩展至 `("F1", "M1", "F2", "F3", "M2", "F4", "M3", "F5")`，使未来导出 ONNX 签名保持稳定。
+2. **声学层轻量 Speaker FiLM 注入 (`AcousticFiLM`)**：在 `Acoustic Stack` 输入端对帧级特征施加逐通道线性调制 $\mathbf{h}_{\text{out}} = \mathbf{h} \odot (1 + \boldsymbol{\gamma}(\text{voice})) + \boldsymbol{\beta}(\text{voice})$（零初始化，8 槽位增量仅 $2 \times 8 \times 192 = 3,072$ 参数，纯点乘/加法兼容 ONNX）。

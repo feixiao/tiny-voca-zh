@@ -33,7 +33,7 @@ flowchart LR
 
 | 组件 (Component) | 参数量 (Parameters) | 说明 (Description) |
 |---|---:|---|
-    | 音素与声调嵌入 (Tokens, Tones, Voices) | 17,280 | 80 符号词表 + 6 声调 (0-5) + 4 发音人 (F1/M1/F2/F3) |
+| 音素与声调嵌入 (Tokens, Tones, Voices) | 17,280 | 80 符号词表 + 6 声调 (0-5) + 4 发音人槽位 |
 | 文本编码器 (Text Encoder) | 1,588,864 | 4 层 Transformer Stack (192-dim, 4 heads) |
 | 时长与停顿预测器 (Duration Predictor) | 123,906 | 卷积预测器 (Conv1d + GELU) |
 | 帧变换器 A 与韵律预测头 (Prosody Transformer A) | 795,971 | 2 层 Transformer Stack + 基频/清浊/能量预测头 |
@@ -61,10 +61,9 @@ flowchart LR
 
 2. **声母与韵母音素表 (Initials & Finals)**：
    - 23 个声母：`b`, `p`, `m`, `f`, `d`, `t`, `n`, `l`, `g`, `k`, `h`, `j`, `q`, `x`, `zh`, `ch`, `sh`, `r`, `z`, `c`, `s`, `y`, `w`
-   - 38 个韵母：`a`, `o`, `e`, `ê`, `i`, `u`, `v`, `ai`, `ei`, `ao`, `ou`, `ia`, `ie`, `iao`, `iu`, `ua`, `uo`, `uai`, `ui`, `ve`, `io`, `an`, `en`, `ang`, `eng`, `ong`, `ian`, `in`, `iang`, `ing`, `iong`, `uan`, `un`, `uang`, `ueng`, `van`, `vn`, `er`
+   - 40 个韵母：38 个常规韵母（`a`, `o`, `e`, `ê`, `i`, `u`, `v`, `ai`, `ei`, `ao`, `ou`, `ia`, `ie`, `iao`, `iu`, `ua`, `uo`, `uai`, `ui`, `ve`, `io`, `an`, `en`, `ang`, `eng`, `ong`, `ian`, `in`, `iang`, `ing`, `iong`, `uan`, `un`, `uang`, `ueng`, `van`, `vn`, `er`）+ 2 个舌尖元音（`ir` 对应 `zh/ch/sh/r`，`iz` 对应 `z/c/s`）
    - 5 个特殊标记：`<pad>`, `<bos>`, `<eos>`, `<sp>`, `<unk>`
    - 12 个标点标记：`,`, `.`, `?`, `!`, `;`, `:`, `"`, `'`, `(`, `)`, `—`, `…`
-   - 2 个舌尖元音标记：`ir` (对应 zh/ch/sh/r), `iz` (对应 z/c/s)
    - 总词表符号数：**80** (`Config.vocab_size = 80`)。
 
 3. **声调与汉语变调 (Tone Sandhi)**：
@@ -80,25 +79,29 @@ flowchart LR
 
 `tiny-voca-zh` 原生支持 4 种鲜明中国语境角色人设，基于物理源-滤波器可微机制实现精准基频匹配与共振峰能量塑形：
 
-| 发音人 | 角色人设 | 基频目标 ($F_0$) | 谱倾斜系数 (`timbre_tilt`) | 低频能量比 | 语速与动态 |
-|---|---|---|---|---|---|
-| **`F1`** | 标准女声播音员 (Serena) | $245.0\text{ Hz}$ | `0.00` | 基准 (~57%) | 均衡稳健，适合新闻与日常对话 |
-| **`M1`** | 标准男声播音员 (Uncle Fu) | $180.0\text{ Hz}$ | `0.00` | 基准 (~68%) | 浑厚从容，适合角色朗读与叙事 |
-| **`F2`** | 成熟御姐音 (Vivian) | $185.0\text{ Hz}$ | `+0.35` | 显著增强 (~72%) | 低沉磁性，胸腔共鸣，适合职场/知性 |
-| **`F3`** | 清脆少女音 (Mia) | $285.0\text{ Hz}$ | `-0.52` | 适度削弱 (~51%) | 明亮灵动，头腔共振，适合动漫/生活助手 |
+| 发音人 | 角色人设 | 底层槽位 | 基频目标 ($F_0$) | `speed` / `pitch_shift` / `pitch_range` | 谱倾斜 (`timbre_tilt`) | 听感特征 |
+|---|---|---|---|---|---|---|
+| **`F1`** | 标准女声播音员 (Serena) | `F1` | $245.0\text{ Hz}$ | `1.000` / `-0.0265` / `1.00` | `0.00` | 均衡稳健，适合新闻与日常对话 |
+| **`M1`** | 标准男声播音员 (Uncle Fu) | `M1` | $180.0\text{ Hz}$ | `1.000` / `+0.0710` / `1.00` | `0.00` | 浑厚从容，适合角色朗读与叙事 |
+| **`F2`** | 成熟御姐音 (Vivian/Elena) | `F1` | $185.0\text{ Hz}$ | `0.985` / `-0.3036` / `0.95` | `+0.35` | 低沉磁性，胸腔共鸣增强，适合职场/知性 |
+| **`F3`** | 清脆少女音 (Mia/Anna) | `F1` | $285.0\text{ Hz}$ | `1.030` / `+0.1165` / `1.20` | `-0.52` | 明亮灵动，高频清晰轻快，适合动漫/生活助手 |
 
 ### 谱倾斜时变调控 (`timbre_tilt`)
-在复倒谱域中，第 1 阶倒谱系数 $c_1$ 严格主导频谱能量的对数斜率：
+在 `SourceFilter` 复倒谱域中，第 1 阶倒谱系数 $c_1$ 主导频谱能量的对数斜率：
 $$\Delta H(\omega) \propto c_1 \cdot \cos(\omega)$$
-- 当 $c_1 > 0$ (`timbre_tilt > 0`) 时，低频共振峰能量提升，衰减高频毛刺，呈现温暖厚重磁性声线（御姐音）；
-- 当 $c_1 < 0$ (`timbre_tilt < 0`) 时，能量向高频区段转移，辅音与高频元音更加清爽脆爽（少女音）。
-该参数完全融入静态源-滤波卷积算子，零计算量与显存开销。
+当前实现同时作用于**谐波支路**（$c_1 + \text{timbre\_tilt}$）与**清音噪声支路**（$n_1 + 0.5 \cdot \text{timbre\_tilt}$）：
+- 当 `timbre_tilt > 0` 时，增强低频共振峰并衰减高频毛刺，呈现温暖厚重磁性声线（御姐音）；
+- 当 `timbre_tilt < 0` 时，能量向高频转移，辅音与元音更加清脆明亮（少女音）。
+该调控直接叠加在倒谱张量上，零额外参数与推理开销。
+
 ---
 
-## ONNX 与浏览器客户端 (Web Deployment)
+## ONNX 与多端离线部署 (ONNX, Web & Android)
 
-`tiny-voca-zh` 将整个合成流水线（包括带限谐波振荡器和 STFT 时变滤波器）完全用标准 ONNX 算子重写（通过 Conv1d 与 ConvTranspose1d 替代复数 STFT），可以直接导出为单体 ONNX 计算图：
+`tiny-voca-zh` 通过 `Exportable` 包装器将整个合成流水线（包括带限谐波振荡器与 STFT/iSTFT 复倒谱滤波）重写为固定权重的 `Conv1d` / `ConvTranspose1d` 标准算子，导出为单图静态 ONNX 模型（约 **21 MB**）：
 
-- 支持 ONNX Runtime (C++, Python, C#, Rust)
-- 支持 ONNX Runtime Web (WebAssembly / WebGPU)
-- 配合前端内置的纯 JavaScript 拼音分词引擎与 267KB 拼音词典，网页端无需下载庞大的 Python 运行时（如 Pyodide），**完全 0 秒秒级启动，100% 离线纯客户端运行**。
+- **输入契约**：`tokens` (`int64[1, N]`), `stress` (`int64[1, N]`), `voice` (`int64[1]`), `speed` (`float32[1]`), `pitch_shift` (`float32[1]`), `pitch_range` (`float32[1]`)（可选 `noise` 用于确定性推理）。
+- **输出契约**：`audio` (`float32[1, S]`, 24 kHz 单声道波形), `durations` (`int64[1, N]`)。
+- **Web 端 (`web/`)**：ONNX Runtime Web（WebAssembly）+ 纯 JavaScript 汉语拼音前端与 267 KB 词典，无需 Pyodide，100% 离线秒级启动。
+- **Android 原生端 (`android/`)**：Jetpack Compose + ONNX Runtime Mobile，Kotlin 1:1 移植汉语前端与峰值限幅，端侧 `AudioTrack` 流式播放。
+- **通用运行时**：支持 ONNX Runtime（Python、C++、C#、Rust）。
