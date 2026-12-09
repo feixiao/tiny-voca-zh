@@ -5,9 +5,16 @@
     "F1",
     "M1",
     "F2",
-    "M2"
+    "M2",
+    "F3"
   ],
   "available_voices": [
+    "F1",
+    "M1",
+    "F2",
+    "F3"
+  ],
+  "trained_speakers": [
     "F1",
     "M1",
     "F2",
@@ -17,7 +24,7 @@
     "F1": {
       "speaker_slot": "F1",
       "speed": 1.0,
-      "pitch_shift": -0.0265,
+      "pitch_shift": 0.0,
       "pitch_range": 1.0,
       "timbre_tilt": 0.0,
       "name": "标准女声 (Serena)"
@@ -25,25 +32,25 @@
     "M1": {
       "speaker_slot": "M1",
       "speed": 1.0,
-      "pitch_shift": 0.071,
+      "pitch_shift": 0.0,
       "pitch_range": 1.0,
       "timbre_tilt": 0.0,
       "name": "标准男声 (Uncle Fu)"
     },
     "F2": {
-      "speaker_slot": "F1",
-      "speed": 0.985,
-      "pitch_shift": -0.3036,
-      "pitch_range": 0.95,
-      "timbre_tilt": 0.35,
+      "speaker_slot": "F2",
+      "speed": 1.0,
+      "pitch_shift": 0.0,
+      "pitch_range": 1.0,
+      "timbre_tilt": 0.0,
       "name": "成熟御姐 (Vivian/Elena)"
     },
     "F3": {
-      "speaker_slot": "F1",
-      "speed": 1.03,
-      "pitch_shift": 0.1165,
-      "pitch_range": 1.2,
-      "timbre_tilt": -0.52,
+      "speaker_slot": "F3",
+      "speed": 1.0,
+      "pitch_shift": 0.0,
+      "pitch_range": 1.0,
+      "timbre_tilt": 0.0,
       "name": "清脆少女 (Mia/Anna)"
     }
   },
@@ -74,11 +81,11 @@
     "少女音": "F3"
   },
   "voice_samples": {
-    "F1": 215,
-    "M1": 199,
-    "F2": 200,
+    "F1": 14089,
+    "M1": 13912,
+    "F2": 14079,
     "M2": 0,
-    "F3": 200
+    "F3": 10769
   },
   "symbols": [
     "<pad>",
@@ -164,7 +171,7 @@
   ],
   "max_tokens": 512,
   "max_frames": 3000,
-  "step": 40000,
+  "step": 104000,
   "frontend": "tiny-voca-zh",
   "frontend_fingerprint": "aa21e0768715ace85401c45f7aa45350d561e9c3dc3ef90c4139b5c5198ea200",
   "inputs": [
