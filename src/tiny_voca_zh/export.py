@@ -23,7 +23,15 @@ from torch import nn
 import torch.nn.functional as F
 
 from .config import Config
-from .infer import DEFAULT_WEIGHTS, load_model, AVAILABLE_VOICES, VOICE_PROFILES, VOICE_ALIASES
+from .infer import (
+    DEFAULT_WEIGHTS,
+    load_model,
+    AVAILABLE_VOICES,
+    VOICE_PROFILES,
+    VOICE_ALIASES,
+    native_speakers,
+    voice_profiles_for_model,
+)
 from .model import TinyVocaZh
 from .text import SYMBOLS, frontend_fingerprint, frontend_identity
 
@@ -257,18 +265,29 @@ def export(model, path, external_noise=False, opset=17):
 def metadata(model, checkpoint_path=None):
     c = model.config
     step = 104737
+    ckpt_trained = getattr(model, "trained_speakers", None)
+    ckpt_samples = getattr(model, "voice_samples", None)
     if checkpoint_path and Path(checkpoint_path).exists():
         state = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
         if isinstance(state, dict):
             step = state.get("step", 104737)
+            if isinstance(state.get("trained_speakers"), (list, tuple)):
+                ckpt_trained = tuple(state["trained_speakers"])
+            if isinstance(state.get("voice_samples"), dict):
+                ckpt_samples = {str(k): int(v) for k, v in state["voice_samples"].items()}
+    natives = native_speakers(model, trained_speakers=ckpt_trained)
+    trained_list = [s for s in c.speakers if s in natives] if natives else [s for s in ("F1", "M1") if s in c.speakers]
+    profiles = voice_profiles_for_model(model, trained_speakers=ckpt_trained)
+    voice_samples = ckpt_samples if ckpt_samples is not None else {"F1": 215, "M1": 199, "F2": 200, "M2": 0, "F3": 200}
     return {
         "sample_rate": c.sample_rate,
         "hop": c.hop,
         "voices": list(c.speakers),
         "available_voices": list(AVAILABLE_VOICES),
-        "voice_profiles": VOICE_PROFILES,
+        "trained_speakers": trained_list,
+        "voice_profiles": profiles,
         "voice_aliases": VOICE_ALIASES,
-        "voice_samples": {"F1": 215, "M1": 199, "F2": 200, "M2": 0, "F3": 200},
+        "voice_samples": voice_samples,
         "symbols": list(SYMBOLS),
         "max_tokens": c.max_tokens,
         "max_frames": c.max_frames,

@@ -322,7 +322,7 @@ train: _require-verified-snapshot ## 基于已通过 G0+G1 的干净快照从零
 train-bg: _require-verified-snapshot ## 后台启动干净快照全量训练 (日志 $(RUN_DIR)/train.out)
 	@mkdir -p "$(RUN_DIR)"
 	@PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.0 PYTHONUNBUFFERED=1 \
-		nohup $(PYTHON) -m tiny_voca_zh.train $(_TRAIN_ARGS) > "$(RUN_DIR)/train.out" 2>&1 & echo "$$!" > "$(RUN_DIR)/train.pid"
+		nohup $(PYTHON) -m tiny_voca_zh.train $(_TRAIN_ARGS) $(if $(RESUME),>>,>) "$(RUN_DIR)/train.out" 2>&1 & echo "$$!" > "$(RUN_DIR)/train.pid"
 	@echo -e "$(GREEN)[SUCCESS] 全量训练已在后台启动 (PID: $$(cat "$(RUN_DIR)/train.pid"))$(RESET)"
 	@echo "实时日志: tail -f $(RUN_DIR)/train.out"
 train-status: ## 查看当前快照训练进程状态与最新日志

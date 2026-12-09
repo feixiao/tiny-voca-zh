@@ -347,6 +347,54 @@ function splitSentences(text) {
   }, []);
 }
 
+const DEFAULT_VOICE_ALIASES = {
+  "F1": "F1", "FEMALE": "F1", "F": "F1", "SERENA": "F1", "标准女声": "F1", "女声": "F1",
+  "M1": "M1", "MALE": "M1", "M": "M1", "UNCLE_FU": "M1", "标准男声": "M1", "男声": "M1",
+  "F2": "F2", "YUJIE": "F2", "VIVIAN": "F2", "ELENA": "F2", "御姐": "F2", "御姐音": "F2",
+  "F3": "F3", "SHAONV": "F3", "MIA": "F3", "ANNA": "F3", "少女": "F3", "少女音": "F3"
+};
+
+const DEFAULT_VOICE_PROFILES = {
+  "F1": { speaker_slot: "F1", speed: 1.0, pitch_shift: -0.0265, pitch_range: 1.0 },
+  "M1": { speaker_slot: "M1", speed: 1.0, pitch_shift: 0.0710, pitch_range: 1.0 },
+  "F2": { speaker_slot: "F1", speed: 0.985, pitch_shift: -0.3036, pitch_range: 0.95 },
+  "F3": { speaker_slot: "F1", speed: 1.03, pitch_shift: 0.1165, pitch_range: 1.20 }
+};
+
+function resolveVoiceParams(voice, speed = 1.0, pitchShift, pitchRange = 1.0, activeConfig = config) {
+  const raw = (voice || "F1").trim().toUpperCase();
+  const aliases = (activeConfig && activeConfig.voice_aliases) ? activeConfig.voice_aliases : DEFAULT_VOICE_ALIASES;
+  const canonical = aliases[raw] || DEFAULT_VOICE_ALIASES[raw] || raw;
+  const voices = (activeConfig && Array.isArray(activeConfig.voices)) ? activeConfig.voices : null;
+
+  if (canonical === "M2") {
+    console.warn("Voice M2 is not yet trained in current checkpoint; falling back to M1.");
+    let m1Idx = voices ? voices.indexOf("M1") : -1;
+    if (m1Idx < 0) m1Idx = 1;
+    return {
+      voiceIdx: m1Idx,
+      effectiveSpeed: (typeof speed === "number") ? speed : 1.0,
+      effectivePitchShift: (typeof pitchShift === "number") ? pitchShift : 0.0,
+      effectivePitchRange: (typeof pitchRange === "number") ? pitchRange : 1.0
+    };
+  }
+
+  const profiles = (activeConfig && activeConfig.voice_profiles) ? activeConfig.voice_profiles : DEFAULT_VOICE_PROFILES;
+  const profile = profiles[canonical] || DEFAULT_VOICE_PROFILES[canonical] || DEFAULT_VOICE_PROFILES["F1"];
+  const slot = profile.speaker_slot || canonical;
+  let voiceIdx = voices ? voices.indexOf(slot) : -1;
+  if (voiceIdx < 0) {
+    voiceIdx = (slot === "M1") ? 1 : 0;
+  }
+  const defaultSpeed = (typeof profile.speed === "number") ? profile.speed : 1.0;
+  const defaultPitchShift = (typeof profile.pitch_shift === "number") ? profile.pitch_shift : 0.0;
+  const defaultPitchRange = (typeof profile.pitch_range === "number") ? profile.pitch_range : 1.0;
+  const effectiveSpeed = (typeof speed === "number") ? speed * defaultSpeed : defaultSpeed;
+  const effectivePitchShift = (typeof pitchShift === "number") ? pitchShift : defaultPitchShift;
+  const effectivePitchRange = (typeof pitchRange === "number") ? pitchRange * defaultPitchRange : defaultPitchRange;
+  return { voiceIdx, effectiveSpeed, effectivePitchShift, effectivePitchRange };
+}
+
 onmessage = async (e) => {
   const msg = e.data;
   if (msg.type === "load") {
@@ -354,35 +402,9 @@ onmessage = async (e) => {
   } else if (msg.type === "speak") {
     const { id, text, voice, speed = 1.0, pitchShift, pitchRange = 1.0 } = msg;
     const sents = splitSentences(text);
-    // Voice mapping: F1 (standard female), M1 (standard male), F2 (御姐音), F3 (少女音)
-    let voiceIdx = 0;
-    let defaultSpeed = 1.0;
-    let defaultPitchShift = 0.0;
-    let defaultPitchRange = 1.0;
-    const v = (voice || "F1").trim().toUpperCase();
-    if (v === "M1" || v === "MALE" || v === "M" || v === "UNCLE_FU" || v === "标准男声" || v === "男声") {
-      voiceIdx = 1;
-      defaultPitchShift = 0.0710;
-    } else if (v === "F1" || v === "FEMALE" || v === "F" || v === "SERENA" || v === "标准女声" || v === "女声") {
-      voiceIdx = 0;
-      defaultPitchShift = -0.0265;
-    } else if (v === "F2" || v === "YUJIE" || v === "VIVIAN" || v === "ELENA" || v === "御姐" || v === "御姐音") {
-      voiceIdx = 0;
-      defaultSpeed = 0.985;
-      defaultPitchShift = -0.3036;
-      defaultPitchRange = 0.95;
-    } else if (v === "F3" || v === "SHAONV" || v === "MIA" || v === "ANNA" || v === "少女" || v === "少女音") {
-      voiceIdx = 0;
-      defaultSpeed = 1.03;
-      defaultPitchShift = 0.1165;
-      defaultPitchRange = 1.20;
-    } else if (v === "M2") {
-      console.warn("Voice M2 is not yet trained in current checkpoint; falling back to M1.");
-      voiceIdx = 1;
-    }
-    const effectiveSpeed = (typeof speed === "number") ? speed * defaultSpeed : defaultSpeed;
-    const effectivePitchShift = (typeof pitchShift === "number") ? pitchShift : defaultPitchShift;
-    const effectivePitchRange = (typeof pitchRange === "number") ? pitchRange * defaultPitchRange : defaultPitchRange;
+    const { voiceIdx, effectiveSpeed, effectivePitchShift, effectivePitchRange } = resolveVoiceParams(
+      voice, speed, pitchShift, pitchRange
+    );
     let fullAudio = [];
     let totalSamples = 0;
     const startTime = performance.now();

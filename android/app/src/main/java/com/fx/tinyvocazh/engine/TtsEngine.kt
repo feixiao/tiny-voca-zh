@@ -112,12 +112,11 @@ class TtsEngine(context: Context, private val onProgress: (Float, String) -> Uni
         val pitchRange: Float = 1.0f
     )
 
-    /** Resolves voice profile parameters (speaker slot, speed scale, pitch shift & range). */
-    fun resolveVoice(voice: String): VoiceConfig = Companion.resolveVoice(voice)
+    /** Resolves voice profile parameters using loaded config.json (native slots or legacy fallback). */
+    fun resolveVoice(voice: String): VoiceConfig = Companion.resolveVoice(voice, config)
 
-    /** Maps a voice name to speaker slot index: F1/F2/F3 -> 0, M1/M2 -> 1. */
+    /** Maps a voice name to its active speaker slot index in the loaded model. */
     fun voiceIndex(voice: String): Int = resolveVoice(voice).voiceIdx
-
     override fun close() {
         session.close()
         env.close()
@@ -142,14 +141,54 @@ class TtsEngine(context: Context, private val onProgress: (Float, String) -> Uni
             return audio
         }
 
+        private fun canonicalVoice(voice: String, config: JSONObject?): String {
+            val raw = voice.trim().uppercase()
+            val aliases = config?.optJSONObject("voice_aliases")
+            if (aliases != null && aliases.has(raw)) {
+                val mapped = aliases.optString(raw, "")
+                if (mapped.isNotEmpty()) return mapped
+            }
+            return when (raw) {
+                "F1", "FEMALE", "F", "SERENA", "标准女声", "女声" -> "F1"
+                "M1", "MALE", "M", "UNCLE_FU", "标准男声", "男声" -> "M1"
+                "F2", "YUJIE", "VIVIAN", "ELENA", "御姐", "御姐音" -> "F2"
+                "F3", "SHAONV", "MIA", "ANNA", "少女", "少女音" -> "F3"
+                "M2" -> "M2"
+                else -> "F1"
+            }
+        }
+
+        private fun speakerIndex(slot: String, config: JSONObject?): Int {
+            val voices = config?.optJSONArray("voices")
+            if (voices != null) {
+                for (i in 0 until voices.length()) {
+                    if (voices.optString(i) == slot) return i
+                }
+            }
+            return if (slot == "M1") 1 else 0
+        }
+
         /** Resolves voice profile parameters (speaker slot, speed scale, pitch shift & range). */
-        fun resolveVoice(voice: String): VoiceConfig {
-            return when (voice.trim().uppercase()) {
-                "F1", "FEMALE", "F", "SERENA", "标准女声", "女声" -> VoiceConfig(voiceIdx = 0, pitchShift = -0.0265f)
-                "M1", "MALE", "M", "UNCLE_FU", "标准男声", "男声" -> VoiceConfig(voiceIdx = 1, pitchShift = 0.0710f)
-                "F2", "YUJIE", "VIVIAN", "ELENA", "御姐", "御姐音" -> VoiceConfig(voiceIdx = 0, speedScale = 0.985f, pitchShift = -0.3036f, pitchRange = 0.95f)
-                "F3", "SHAONV", "MIA", "ANNA", "少女", "少女音" -> VoiceConfig(voiceIdx = 0, speedScale = 1.03f, pitchShift = 0.1165f, pitchRange = 1.20f)
-                "M2" -> VoiceConfig(voiceIdx = 1)
+        fun resolveVoice(voice: String, config: JSONObject? = null): VoiceConfig {
+            val canonical = canonicalVoice(voice, config)
+            if (canonical == "M2") {
+                return VoiceConfig(voiceIdx = speakerIndex("M1", config))
+            }
+            val profile = config?.optJSONObject("voice_profiles")?.optJSONObject(canonical)
+            if (profile != null) {
+                val slot = profile.optString("speaker_slot", canonical).ifEmpty { canonical }
+                return VoiceConfig(
+                    voiceIdx = speakerIndex(slot, config),
+                    speedScale = profile.optDouble("speed", 1.0).toFloat(),
+                    pitchShift = profile.optDouble("pitch_shift", 0.0).toFloat(),
+                    pitchRange = profile.optDouble("pitch_range", 1.0).toFloat()
+                )
+            }
+            return when (canonical) {
+                "F1" -> VoiceConfig(voiceIdx = 0, pitchShift = -0.0265f)
+                "M1" -> VoiceConfig(voiceIdx = 1, pitchShift = 0.0710f)
+                "F2" -> VoiceConfig(voiceIdx = 0, speedScale = 0.985f, pitchShift = -0.3036f, pitchRange = 0.95f)
+                "F3" -> VoiceConfig(voiceIdx = 0, speedScale = 1.03f, pitchShift = 0.1165f, pitchRange = 1.20f)
                 else -> VoiceConfig(voiceIdx = 0, pitchShift = -0.0265f) // F1 standard female fallback
             }
         }

@@ -1,7 +1,7 @@
 """From-scratch training for tiny-voca-zh on validated Chinese acoustic features and durations."""
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 import json
 import math
 import os
@@ -13,6 +13,7 @@ from torch.nn import functional as F
 
 from .config import CHECKPOINT_FORMAT, Config
 from .data import AnnotatedDataset, BucketSampler, collate
+from .infer import AVAILABLE_VOICES
 from .losses import Discriminators, SpectralLoss, discriminator_loss, generator_gan_loss, masked_mean
 from .model import TinyVocaZh
 from .text import frontend_fingerprint, frontend_identity
@@ -129,15 +130,32 @@ def atomic_save(value, path):
     os.replace(temporary, path)
 
 
-def export_model(model, path, step, annotation=None):
-    atomic_save({
+def _to_cpu(obj):
+    if isinstance(obj, torch.Tensor):
+        return obj.detach().cpu()
+    if isinstance(obj, dict):
+        return {k: _to_cpu(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_to_cpu(v) for v in obj]
+    if isinstance(obj, tuple):
+        return tuple(_to_cpu(v) for v in obj)
+    return obj
+
+
+def export_model(model, path, step, annotation=None, trained_speakers=None, voice_samples=None):
+    payload = {
         "format_version": CHECKPOINT_FORMAT,
         "config": model.config.to_dict(),
         "step": step,
         "frontend": {**frontend_identity(), "fingerprint": frontend_fingerprint()},
         "annotation": annotation,
-        "model": {k: v.detach().cpu() for k, v in model.state_dict().items()}
-    }, path)
+        "model": {k: v.detach().cpu() for k, v in model.state_dict().items()},
+    }
+    if trained_speakers is not None:
+        payload["trained_speakers"] = list(trained_speakers)
+    if voice_samples is not None:
+        payload["voice_samples"] = {str(k): int(v) for k, v in voice_samples.items()}
+    atomic_save(payload, path)
 
 
 VALIDATION_SENTENCES = (
@@ -255,7 +273,15 @@ def main():
     if extra_speakers:
         cfg = Config(speakers=tuple([*cfg.speakers, *extra_speakers]))
         train_dataset.config = cfg
-    print(f"Loaded training dataset: {len(train_dataset)} utterances (speakers={cfg.speakers})")
+    dataset_voice_counts = Counter(train_dataset.speakers)
+    prev_trained = []
+    if isinstance(resume_ckpt, dict) and isinstance(resume_ckpt.get("trained_speakers"), (list, tuple)):
+        prev_trained = list(resume_ckpt["trained_speakers"])
+    elif isinstance(resume_ckpt, dict) and "F3" in cfg.speakers:
+        prev_trained = [s for s in cfg.speakers if s in AVAILABLE_VOICES]
+    trained_speakers = tuple(dict.fromkeys([*prev_trained, *train_dataset.speakers]))
+    voice_samples = {s: int(dataset_voice_counts.get(s, 0)) for s in cfg.speakers}
+    print(f"Loaded training dataset: {len(train_dataset)} utterances (speakers={cfg.speakers}, trained={trained_speakers})")
     sampler = BucketSampler(
         train_dataset.lengths,
         frame_budget=args.frame_budget,
@@ -271,8 +297,9 @@ def main():
 
     # Models
     system = TrainingSystem(cfg).to(device)
+    system.model.trained_speakers = trained_speakers
+    system.model.voice_samples = voice_samples
     critics = Discriminators().to(device)
-
     start_step = 1
     if args.legacy_warm_start:
         report = load_legacy_warm_start(system.model, args.legacy_warm_start)
@@ -309,11 +336,46 @@ def main():
     critic_optimizer = torch.optim.AdamW(critics.parameters(), lr=args.lr, betas=(0.8, 0.99), eps=1e-8, weight_decay=1e-2)
 
     log_path = args.output / "train_log.jsonl"
+    val_log_path = args.output / "val_log.jsonl"
+    best_val_loss = float("inf")
+    resumed_critics = False
+    if resume_ckpt is not None and not args.fine_tune:
+        state_path = args.resume.parent / "training_state.pt"
+        if state_path.exists():
+            try:
+                tstate = torch.load(state_path, map_location="cpu", weights_only=True)
+                if isinstance(tstate, dict) and tstate.get("step") == resume_ckpt.get("step"):
+                    critics.load_state_dict(tstate["critics"])
+                    optimizer.load_state_dict(tstate["optimizer"])
+                    critic_optimizer.load_state_dict(tstate["critic_optimizer"])
+                    if "sampler" in tstate:
+                        sampler.load_state(tstate["sampler"])
+                    if isinstance(tstate.get("best_val_loss"), (int, float)):
+                        best_val_loss = float(tstate["best_val_loss"])
+                    resumed_critics = True
+                    print(f"[INFO] Restored full training state (critics, optimizers, sampler) from {state_path}")
+            except Exception as e:
+                print(f"[WARNING] Could not restore training_state.pt ({e}); continuing with fresh optimizers/critics.")
+        if best_val_loss == float("inf") and val_log_path.exists():
+            for line in val_log_path.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    val_loss = json.loads(line).get("base_loss")
+                    if isinstance(val_loss, (int, float)) and val_loss < best_val_loss:
+                        best_val_loss = float(val_loss)
+                except Exception:
+                    pass
+            if best_val_loss < float("inf"):
+                print(f"[INFO] Preserved prior best validation loss {best_val_loss:.4f} from {val_log_path}")
+
+    gan_ramp_origin = start_step if (resume_ckpt is not None and not args.fine_tune and not resumed_critics and start_step > args.gan_start) else args.gan_start
+    if gan_ramp_origin != args.gan_start:
+        print(f"[INFO] Resuming past gan_start without saved critics; ramping GAN weight from step {gan_ramp_origin} over {args.gan_warmup} steps.")
+
     start_time = time.time()
     rolling_terms = defaultdict(float)
     rolling_count = 0
-    best_val_loss = float("inf")
-    val_log_path = args.output / "val_log.jsonl"
     print(f"Beginning training loop from step {start_step} to {args.steps}...")
     for step in range(start_step, args.steps + 1):
         step_lr = learning_rate(step, base=args.lr, warmup=args.warmup, half_life=args.half_life)
@@ -361,7 +423,7 @@ def main():
                 adv_loss, match_loss = generator_gan_loss(real_critics_gen, fake_critics_gen)
                 # Feature matching is averaged over ~35 layers (~0.05); scale 20x so FM anchors harmonics (~2:1 vs adv)
                 gan_term = adv_loss + 20.0 * match_loss
-                gan_ramp = min(1.0, (step - args.gan_start + 1) / max(args.gan_warmup, 1))
+                gan_ramp = min(1.0, (step - gan_ramp_origin + 1) / max(args.gan_warmup, 1))
                 target_ratio = args.gan_ratio * gan_ramp
                 grad_rec = torch.autograd.grad(aux["reconstruction"], aux["wave"], retain_graph=True)[0]
                 grad_gan = torch.autograd.grad(gan_term, aux["wave"], retain_graph=True)[0]
@@ -400,7 +462,7 @@ def main():
                 f"Step {step:6d}/{args.steps} | LR {step_lr:.2e} | TP {tp:.2f} | "
                 f"Loss {avg_terms.get('base_loss', 0.0):.4f} | Mel {avg_terms.get('mel', 0.0):.4f} | "
                 f"STFT {avg_terms.get('stft', 0.0):.4f} | Dur {avg_terms.get('duration', 0.0):.4f} | "
-                f"Pitch {avg_terms.get('pitch', 0.0):.4f} | Rate {step / elapsed:.1f} steps/s"
+                f"Pitch {avg_terms.get('pitch', 0.0):.4f} | Rate {(step - start_step + 1) / max(elapsed, 1e-6):.1f} steps/s"
             )
             if step >= args.gan_start:
                 msg += f" | D-Loss {avg_terms.get('d_loss', 0.0):.4f}"
@@ -438,16 +500,24 @@ def main():
                 if cur_val_loss < best_val_loss:
                     best_val_loss = cur_val_loss
                     best_path = args.output / "checkpoint_best.pt"
-                    export_model(system.model, best_path, step=step, annotation=train_dataset.annotation)
+                    export_model(system.model, best_path, step=step, annotation=train_dataset.annotation, trained_speakers=trained_speakers, voice_samples=voice_samples)
                     print(f"[Best Checkpoint] New best val loss {best_val_loss:.4f} -> {best_path}")
 
             generate_listening_samples(system.model, args.output, step)
         # Periodic checkpoint
         if step % args.save_every == 0 or step == args.steps:
             ckpt_path = args.output / f"checkpoint_{step:06d}.pt"
-            export_model(system.model, ckpt_path, step=step, annotation=train_dataset.annotation)
+            export_model(system.model, ckpt_path, step=step, annotation=train_dataset.annotation, trained_speakers=trained_speakers, voice_samples=voice_samples)
             latest_path = args.output / "checkpoint_latest.pt"
-            export_model(system.model, latest_path, step=step, annotation=train_dataset.annotation)
+            export_model(system.model, latest_path, step=step, annotation=train_dataset.annotation, trained_speakers=trained_speakers, voice_samples=voice_samples)
+            atomic_save({
+                "step": step,
+                "critics": _to_cpu(critics.state_dict()),
+                "optimizer": _to_cpu(optimizer.state_dict()),
+                "critic_optimizer": _to_cpu(critic_optimizer.state_dict()),
+                "sampler": sampler.state(),
+                "best_val_loss": best_val_loss,
+            }, args.output / "training_state.pt")
             print(f"[Checkpoint] Exported step {step} -> {ckpt_path}")
 
     print(f"Training finished successfully in {time.time() - start_time:.1f}s.")

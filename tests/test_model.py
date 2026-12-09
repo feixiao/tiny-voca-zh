@@ -1166,9 +1166,10 @@ def test_train_cli_main(tmp_path, monkeypatch):
     # 3. Model checkpoint loads and synthesizes
     loaded_model = load_model(run_out / "checkpoint_000001.pt", device="cpu", check_frontend=False)
     assert "F3" in loaded_model.config.speakers
+    assert "F3" in getattr(loaded_model, "trained_speakers", ())
+    assert (run_out / "training_state.pt").exists()
     wave_out, _, _ = speak(loaded_model, "训练产出物推理测试。", voice="F2")
     assert len(wave_out) > 0 and torch.isfinite(wave_out).all()
-
     # 4. Resume checkpoint with custom 4-speaker config (F1, M1, F2, F3) on F1-only fine-tune subset
     custom_ckpt = tmp_path / "custom_4spk.pt"
     from tiny_voca_zh.train import export_model
@@ -1197,7 +1198,7 @@ def test_train_cli_main(tmp_path, monkeypatch):
     train_main()
     resumed_model = load_model(resume_out / "checkpoint_000001.pt", device="cpu", check_frontend=False)
     assert resumed_model.config.speakers == ("F1", "M1", "F2", "F3")
-
+    assert set(getattr(resumed_model, "trained_speakers", ())) == {"F1", "M1", "F2", "F3"}
 
 def test_model_dsp_and_transformer_primitives():
     from tiny_voca_zh.model import (

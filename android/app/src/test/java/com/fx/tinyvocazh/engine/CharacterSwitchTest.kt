@@ -3,6 +3,7 @@ package com.fx.tinyvocazh.engine
 import com.fx.tinyvocazh.ui.SynthesisResult
 import com.fx.tinyvocazh.ui.UiPhase
 import com.fx.tinyvocazh.ui.UiState
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -335,5 +336,45 @@ class CharacterSwitchTest {
         assertEquals(0.99f, maxVal, 1e-6f)
         assertEquals(2.0f * (0.99f / 2.0f), loud[2], 1e-6f)
         assertEquals(-1.5f * (0.99f / 2.0f), loud[0], 1e-6f)
+    }
+
+    @Test
+    fun resolveVoiceUsesNativeSlotsFromConfigJson() {
+        val nativeCfg = JSONObject(
+            """
+            {
+              "voices": ["F1", "M1", "F2", "M2", "F3"],
+              "voice_profiles": {
+                "F1": {"speaker_slot": "F1", "speed": 1.0, "pitch_shift": 0.0, "pitch_range": 1.0},
+                "M1": {"speaker_slot": "M1", "speed": 1.0, "pitch_shift": 0.0, "pitch_range": 1.0},
+                "F2": {"speaker_slot": "F2", "speed": 1.0, "pitch_shift": 0.0, "pitch_range": 1.0},
+                "F3": {"speaker_slot": "F3", "speed": 1.0, "pitch_shift": 0.0, "pitch_range": 1.0}
+              }
+            }
+            """.trimIndent()
+        )
+        assertEquals(TtsEngine.VoiceConfig(0, 1.0f, 0.0f, 1.0f), TtsEngine.resolveVoice("F1", nativeCfg))
+        assertEquals(TtsEngine.VoiceConfig(1, 1.0f, 0.0f, 1.0f), TtsEngine.resolveVoice("M1", nativeCfg))
+        assertEquals(TtsEngine.VoiceConfig(2, 1.0f, 0.0f, 1.0f), TtsEngine.resolveVoice("御姐音", nativeCfg))
+        assertEquals(TtsEngine.VoiceConfig(4, 1.0f, 0.0f, 1.0f), TtsEngine.resolveVoice("少女音", nativeCfg))
+        assertEquals(1, TtsEngine.resolveVoice("M2", nativeCfg).voiceIdx)
+
+        val legacyCfg = JSONObject(
+            """
+            {
+              "voices": ["F1", "M1", "F2", "M2"],
+              "voice_profiles": {
+                "F2": {"speaker_slot": "F1", "speed": 0.985, "pitch_shift": -0.3036, "pitch_range": 0.95},
+                "F3": {"speaker_slot": "F1", "speed": 1.03, "pitch_shift": 0.1165, "pitch_range": 1.20}
+              }
+            }
+            """.trimIndent()
+        )
+        val f2Legacy = TtsEngine.resolveVoice("F2", legacyCfg)
+        assertEquals(0, f2Legacy.voiceIdx)
+        assertEquals(-0.3036f, f2Legacy.pitchShift, 1e-4f)
+        val f3Legacy = TtsEngine.resolveVoice("F3", legacyCfg)
+        assertEquals(0, f3Legacy.voiceIdx)
+        assertEquals(0.1165f, f3Legacy.pitchShift, 1e-4f)
     }
 }

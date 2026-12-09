@@ -94,6 +94,13 @@ def load_model(path=None, device="cpu", check_frontend=False):
             if k in model.state_dict() and model.state_dict()[k].shape == v.shape
         }
         model.load_state_dict(filtered, strict=False)
+    if isinstance(state, dict):
+        trained = state.get("trained_speakers")
+        if isinstance(trained, (list, tuple)):
+            model.trained_speakers = tuple(canonical_speaker(s) for s in trained)
+        samples = state.get("voice_samples")
+        if isinstance(samples, dict):
+            model.voice_samples = {canonical_speaker(k): int(v) for k, v in samples.items()}
     return model.to(device).eval()
 
 
@@ -163,7 +170,44 @@ def canonical_speaker(speaker: str, default: str = "F1") -> str:
         return default
     return VOICE_ALIASES.get(raw, raw)
 
-def resolve_voice_profile(voice: str) -> dict:
+def native_speakers(model, trained_speakers=None) -> set[str]:
+    """Return canonical AVAILABLE_VOICES that have natively trained speaker slots on `model`."""
+    if model is None:
+        return set()
+    model_speakers = tuple(model.config.speakers)
+    explicit = trained_speakers if trained_speakers is not None else getattr(model, "trained_speakers", None)
+    if explicit is not None:
+        return {
+            canonical_speaker(s)
+            for s in explicit
+            if canonical_speaker(s) in model_speakers and canonical_speaker(s) in AVAILABLE_VOICES
+        }
+    if "F3" in model_speakers:
+        return {s for s in model_speakers if s in AVAILABLE_VOICES}
+    return set()
+
+
+def _native_profile(canonical: str) -> dict:
+    return {
+        "speaker_slot": canonical,
+        "speed": 1.0,
+        "pitch_shift": 0.0,
+        "pitch_range": 1.0,
+        "timbre_tilt": 0.0,
+        "name": VOICE_PROFILES[canonical]["name"],
+    }
+
+
+def voice_profiles_for_model(model=None, trained_speakers=None) -> dict[str, dict]:
+    """Build per-voice inference profiles: native slots for trained voices, legacy DSP fallback otherwise."""
+    natives = native_speakers(model, trained_speakers=trained_speakers)
+    return {
+        v: (_native_profile(v) if v in natives else dict(VOICE_PROFILES[v]))
+        for v in AVAILABLE_VOICES
+    }
+
+
+def resolve_voice_profile(voice: str, model=None) -> dict:
     canonical = canonical_speaker(voice, default="")
     if canonical in RESERVED_VOICES:
         raise ValueError(
@@ -174,11 +218,13 @@ def resolve_voice_profile(voice: str) -> dict:
         raise ValueError(
             f"Unknown voice {voice!r}. Supported voices: {list(AVAILABLE_VOICES)} (F1: Female, M1: Male, F2: 御姐, F3: 少女)."
         )
+    if model is not None and canonical in native_speakers(model):
+        return _native_profile(canonical)
     return VOICE_PROFILES[canonical]
 
 
 def _resolve_speaker(model, voice: str) -> int:
-    profile = resolve_voice_profile(voice)
+    profile = resolve_voice_profile(voice, model=model)
     target_slot = profile["speaker_slot"]
     if target_slot in model.config.speakers:
         return model.config.speakers.index(target_slot)
@@ -189,7 +235,7 @@ def _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range, timbre_t
     device = next(model.parameters()).device
     tokens = torch.tensor([phones.ids], device=device)
     stress = torch.tensor([phones.stress], device=device)
-    profile = resolve_voice_profile(voice)
+    profile = resolve_voice_profile(voice, model=model)
     speaker_id = _resolve_speaker(model, voice)
     speaker = torch.tensor([speaker_id], device=device)
 

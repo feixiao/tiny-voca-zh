@@ -764,47 +764,27 @@ with(sandbox) {{
     limitPeak,
     MAPPING,
     phonemize,
+    resolveVoiceParams,
     setDict: (d, s) => {{ pinyinDict = d; symbolToId = s; }}
   }};
 }}
 `);
 
-const {{ numToChinese, splitSentences, limitPeak, MAPPING, phonemize, setDict }} = fn(sandbox);
+const {{ numToChinese, splitSentences, limitPeak, MAPPING, phonemize, resolveVoiceParams, setDict }} = fn(sandbox);
 setDict(
   {{ "第": "di4", "一": "yi1", "天": "tian1", "看": "kan4", "个": "ge4", "好": "hao3", "不": "bu4", "是": "shi4", "啦": "la5" }},
   {{ "<bos>": 1, "<eos>": 2, "d": 3, "i": 4, "y": 5, "t": 6, "ian": 7, "k": 8, "an": 9, "g": 10, "e": 11, "h": 12, "ao": 13, "b": 14, "u": 15, "sh": 16, "ir": 17, "l": 18, "a": 19 }}
 );
 
-function resolveVoiceParams(voice, speed = 1.0, pitchShift, pitchRange = 1.0) {{
-  let voiceIdx = 0;
-  let defaultSpeed = 1.0;
-  let defaultPitchShift = 0.0;
-  let defaultPitchRange = 1.0;
-  const v = (voice || "F1").trim().toUpperCase();
-  if (v === "M1" || v === "MALE" || v === "M" || v === "UNCLE_FU" || v === "标准男声" || v === "男声") {{
-    voiceIdx = 1;
-    defaultPitchShift = 0.0710;
-  }} else if (v === "F1" || v === "FEMALE" || v === "F" || v === "SERENA" || v === "标准女声" || v === "女声") {{
-    voiceIdx = 0;
-    defaultPitchShift = -0.0265;
-  }} else if (v === "F2" || v === "YUJIE" || v === "VIVIAN" || v === "ELENA" || v === "御姐" || v === "御姐音") {{
-    voiceIdx = 0;
-    defaultSpeed = 0.985;
-    defaultPitchShift = -0.3036;
-    defaultPitchRange = 0.95;
-  }} else if (v === "F3" || v === "SHAONV" || v === "MIA" || v === "ANNA" || v === "少女" || v === "少女音") {{
-    voiceIdx = 0;
-    defaultSpeed = 1.03;
-    defaultPitchShift = 0.1165;
-    defaultPitchRange = 1.20;
-  }} else if (v === "M2") {{
-    voiceIdx = 1;
+const nativeConfig = {{
+  voices: ["F1", "M1", "F2", "M2", "F3"],
+  voice_profiles: {{
+    F1: {{ speaker_slot: "F1", speed: 1.0, pitch_shift: 0.0, pitch_range: 1.0 }},
+    M1: {{ speaker_slot: "M1", speed: 1.0, pitch_shift: 0.0, pitch_range: 1.0 }},
+    F2: {{ speaker_slot: "F2", speed: 1.0, pitch_shift: 0.0, pitch_range: 1.0 }},
+    F3: {{ speaker_slot: "F3", speed: 1.0, pitch_shift: 0.0, pitch_range: 1.0 }},
   }}
-  const effectiveSpeed = (typeof speed === "number") ? speed * defaultSpeed : defaultSpeed;
-  const effectivePitchShift = (typeof pitchShift === "number") ? pitchShift : defaultPitchShift;
-  const effectivePitchRange = (typeof pitchRange === "number") ? pitchRange * defaultPitchRange : defaultPitchRange;
-  return {{ voiceIdx, effectiveSpeed, effectivePitchShift, effectivePitchRange }};
-}}
+}};
 
 console.log(JSON.stringify({{
   n2026: numToChinese(2026),
@@ -820,6 +800,11 @@ console.log(JSON.stringify({{
   yujie: resolveVoiceParams("御姐"),
   shaonv: resolveVoiceParams("少女"),
   m2: resolveVoiceParams("M2"),
+  nativeF1: resolveVoiceParams("F1", 1.0, undefined, 1.0, nativeConfig),
+  nativeM1: resolveVoiceParams("M1", 1.0, undefined, 1.0, nativeConfig),
+  nativeF2: resolveVoiceParams("御姐音", 1.0, undefined, 1.0, nativeConfig),
+  nativeF3: resolveVoiceParams("少女音", 1.0, undefined, 1.0, nativeConfig),
+  nativeM2: resolveVoiceParams("M2", 1.0, undefined, 1.0, nativeConfig),
   pKanYiKan: phonemize("看一看"),
   pDiYiTian: phonemize("第一天"),
   pYiGe: phonemize("一个"),
@@ -865,6 +850,12 @@ console.log(JSON.stringify({{
     assert res["shaonv"] == res["f3"]
     assert res["m2"]["voiceIdx"] == 1
 
+    # 4b. Native 5-slot config routing (F1=0, M1=1, F2=2, M2->1, F3=4) with neutral DSP params
+    assert res["nativeF1"] == {"voiceIdx": 0, "effectiveSpeed": 1.0, "effectivePitchShift": 0.0, "effectivePitchRange": 1.0}
+    assert res["nativeM1"] == {"voiceIdx": 1, "effectiveSpeed": 1.0, "effectivePitchShift": 0.0, "effectivePitchRange": 1.0}
+    assert res["nativeF2"] == {"voiceIdx": 2, "effectiveSpeed": 1.0, "effectivePitchShift": 0.0, "effectivePitchRange": 1.0}
+    assert res["nativeF3"] == {"voiceIdx": 4, "effectiveSpeed": 1.0, "effectivePitchShift": 0.0, "effectivePitchRange": 1.0}
+    assert res["nativeM2"]["voiceIdx"] == 1
     # 4. Phonemize tone sandhi in Web Worker (ordinals, A-一-A / A-不-A reduplication, particles, tone 2/4 sandhi)
     assert res["pKanYiKan"]["stress"] == [0, 4, 4, 5, 5, 4, 4, 0]
     assert res["pDiYiTian"]["stress"] == [0, 4, 4, 1, 1, 1, 1, 0]
@@ -1027,11 +1018,20 @@ def test_exportable_response_pulses_and_metadata_contract():
     assert meta["sample_rate"] == 24000
     assert meta["hop"] == 256
     assert meta["available_voices"] == ["F1", "M1", "F2", "F3"]
+    assert meta["trained_speakers"] == ["F1", "M1", "F2", "F3"]
     assert "F2" in meta["voice_profiles"] and "F3" in meta["voice_profiles"]
     for v_name in ("F1", "M1", "F2", "F3"):
         prof = meta["voice_profiles"][v_name]
         for key in ("speaker_slot", "speed", "pitch_shift", "pitch_range", "timbre_tilt"):
             assert key in prof, f"Key {key} missing in profile for {v_name}"
+        assert prof["speaker_slot"] == v_name
+        assert prof["pitch_shift"] == 0.0
+        assert prof["timbre_tilt"] == 0.0
+    # Legacy 4-slot config (without F3) preserves DSP fallback profiles
+    legacy_meta = metadata(TinyVocaZh(Config()).eval())
+    assert legacy_meta["trained_speakers"] == ["F1", "M1"]
+    assert legacy_meta["voice_profiles"]["F2"]["speaker_slot"] == "F1"
+    assert legacy_meta["voice_profiles"]["F3"]["speaker_slot"] == "F1"
     assert "voice_aliases" in meta
     assert meta["voice_aliases"]["御姐"] == "F2"
     assert meta["voice_aliases"]["少女"] == "F3"

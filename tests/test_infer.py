@@ -905,13 +905,12 @@ def test_infer_limit_peak_and_speaker_resolution_fallbacks():
     assert _resolve_speaker(model_1spk, "F2") == 0
     assert _resolve_speaker(model_1spk, "F3") == 0
 
-    # 4-speaker model: F1, F2, F3 map to slot 0, M1 maps to slot 1
+    # 4-speaker native model (includes F3): each voice maps to its native slot
     model_4spk = TinyVocaZh(Config(speakers=("F1", "M1", "F2", "F3"))).eval()
     assert _resolve_speaker(model_4spk, "F1") == 0
     assert _resolve_speaker(model_4spk, "M1") == 1
-    assert _resolve_speaker(model_4spk, "F2") == 0
-    assert _resolve_speaker(model_4spk, "F3") == 0
-
+    assert _resolve_speaker(model_4spk, "F2") == 2
+    assert _resolve_speaker(model_4spk, "F3") == 3
     # 3. resolve_voice_profile exception messages for reserved and unknown voices
     with pytest.raises(ValueError, match="not yet available in tiny-voca-zh"):
         resolve_voice_profile("M2")
@@ -1030,3 +1029,61 @@ def test_load_model_direct_api_and_fallbacks(tmp_path):
     assert isinstance(loaded_filtered, TinyVocaZh)
     w_filt, _, _ = speak(loaded_filtered, "测试过滤状态字典加载。", voice="F2", seed=456)
     assert len(w_filt) > 0 and w_filt.abs().max().item() <= 0.99001
+
+
+def test_native_four_voice_routing_and_trained_speakers_metadata(tmp_path):
+    import pytest
+    from tiny_voca_zh.infer import load_model, resolve_voice_profile, voice_profiles_for_model, _resolve_speaker, speak
+    from tiny_voca_zh.train import export_model
+
+    # 1. 5-slot native model (F1, M1, F2, M2, F3) skips unused M2 slot for F3
+    m5 = TinyVocaZh(Config(speakers=("F1", "M1", "F2", "M2", "F3"))).eval()
+    assert _resolve_speaker(m5, "F1") == 0
+    assert _resolve_speaker(m5, "M1") == 1
+    assert _resolve_speaker(m5, "F2") == 2
+    assert _resolve_speaker(m5, "御姐音") == 2
+    assert _resolve_speaker(m5, "F3") == 4
+    assert _resolve_speaker(m5, "少女音") == 4
+    with pytest.raises(ValueError, match="not yet available"):
+        _resolve_speaker(m5, "M2")
+
+    for v in ("F1", "M1", "F2", "F3"):
+        prof = resolve_voice_profile(v, model=m5)
+        assert prof["speaker_slot"] == v
+        assert prof["speed"] == 1.0
+        assert prof["pitch_shift"] == 0.0
+        assert prof["pitch_range"] == 1.0
+        assert prof["timbre_tilt"] == 0.0
+
+    # Confirm speak() routes F2/F3 to distinct native slots without applying legacy pitch shift
+    w_f1, _, d_f1 = speak(m5, "测试原生音色路由。", voice="F1", seed=11)
+    w_f2, _, d_f2 = speak(m5, "测试原生音色路由。", voice="F2", seed=11)
+    w_f3, _, d_f3 = speak(m5, "测试原生音色路由。", voice="F3", seed=11)
+    assert torch.isfinite(w_f1).all() and torch.isfinite(w_f2).all() and torch.isfinite(w_f3).all()
+    assert not torch.equal(w_f1, w_f2) and not torch.equal(w_f1, w_f3)
+    assert torch.allclose(d_f2["pitch"], d_f2["prosody"][..., 0], atol=1e-5)
+    assert torch.allclose(d_f3["pitch"], d_f3["prosody"][..., 0], atol=1e-5)
+
+    # 2. Explicit partial trained_speakers metadata persisted in checkpoint
+    ckpt_partial = tmp_path / "partial_trained.pt"
+    export_model(
+        m5,
+        ckpt_partial,
+        step=123,
+        trained_speakers=("F1", "M1", "F2"),
+        voice_samples={"F1": 100, "M1": 100, "F2": 100, "M2": 0, "F3": 0},
+    )
+    loaded = load_model(ckpt_partial, device="cpu", check_frontend=False)
+    assert loaded.trained_speakers == ("F1", "M1", "F2")
+    assert loaded.voice_samples["F2"] == 100
+    assert _resolve_speaker(loaded, "F2") == 2
+    assert resolve_voice_profile("F2", model=loaded)["timbre_tilt"] == 0.0
+    # Untrained F3 falls back to legacy DSP profile on F1 slot
+    assert _resolve_speaker(loaded, "F3") == 0
+    prof_f3 = resolve_voice_profile("F3", model=loaded)
+    assert prof_f3["speaker_slot"] == "F1"
+    assert abs(prof_f3["pitch_shift"] - 0.1165) < 1e-4
+    assert abs(prof_f3["timbre_tilt"] - (-0.52)) < 1e-4
+    all_profs = voice_profiles_for_model(loaded)
+    assert all_profs["F2"]["speaker_slot"] == "F2"
+    assert all_profs["F3"]["speaker_slot"] == "F1"
